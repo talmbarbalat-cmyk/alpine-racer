@@ -1,0 +1,1012 @@
+import { useState, useEffect, useRef, useCallback } from "react";
+
+const GAME_W = 800;
+const GAME_H = 600;
+const ROCK_SIZE = 22;
+const TREE_SIZE = 18;
+const GATE_W = 120;
+const BOT_COUNT = 3;
+const RACE_LENGTH = 8000;
+const JUMP_RAMP_W = 500;
+
+const TRICK_NAMES = ["360 Spin", "Backflip", "Cork 720", "Method Grab", "Iron Cross", "Tail Grab", "Misty 540", "Double Cork"];
+
+const STYLE_COLORS = [
+  { name: "Classic Red", primary: "#dc2626", secondary: "#fbbf24", accent: "#1e3a5f", skin: "#f0c8a0" },
+  { name: "Ice Blue", primary: "#0ea5e9", secondary: "#e0f2fe", accent: "#0c4a6e", skin: "#f0c8a0" },
+  { name: "Neon Green", primary: "#22c55e", secondary: "#bbf7d0", accent: "#14532d", skin: "#d4a574" },
+  { name: "Sunset Orange", primary: "#f97316", secondary: "#fed7aa", accent: "#7c2d12", skin: "#f0c8a0" },
+  { name: "Purple Storm", primary: "#a855f7", secondary: "#e9d5ff", accent: "#581c87", skin: "#c8956c" },
+  { name: "Stealth Black", primary: "#374151", secondary: "#9ca3af", accent: "#111827", skin: "#f0c8a0" },
+  { name: "Hot Pink", primary: "#ec4899", secondary: "#fce7f3", accent: "#831843", skin: "#d4a574" },
+  { name: "Gold Rush", primary: "#eab308", secondary: "#fef9c3", accent: "#713f12", skin: "#f0c8a0" },
+];
+
+const UPGRADE_DEFS = [
+  { key: "speed", name: "Top Speed", icon: "⚡", desc: "Increase maximum velocity", cost: [50, 120, 250, 500, 1000], max: 5 },
+  { key: "accel", name: "Acceleration", icon: "🚀", desc: "Faster off the start", cost: [40, 100, 200, 400, 800], max: 5 },
+  { key: "turning", name: "Handling", icon: "🎯", desc: "Sharper turning ability", cost: [30, 80, 180, 350, 700], max: 5 },
+  { key: "tricks", name: "Trick Skill", icon: "🌀", desc: "Higher trick scores", cost: [60, 150, 300, 600, 1200], max: 5 },
+];
+
+const BOT_NAMES = ["Viktor", "Hana", "Marco", "Yuki", "Lars", "Sofia", "Chen", "Kira"];
+
+function lerp(a, b, t) { return a + (b - a) * Math.max(0, Math.min(1, t)); }
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function rand(a, b) { return a + Math.random() * (b - a); }
+function randInt(a, b) { return Math.floor(rand(a, b + 1)); }
+function distFn(x1, y1, x2, y2) { return Math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2); }
+
+function generateCourse() {
+  const obstacles = [];
+  const jumps = [];
+  const gates = [];
+
+  for (let y = 300; y < RACE_LENGTH; y += rand(80, 200)) {
+    const count = randInt(1, 3);
+    for (let i = 0; i < count; i++) {
+      const isRock = Math.random() < 0.6;
+      obstacles.push({
+        x: rand(60, GAME_W - 60), y,
+        type: isRock ? "rock" : "tree",
+        size: isRock ? ROCK_SIZE + rand(-4, 6) : TREE_SIZE + rand(-3, 5),
+      });
+    }
+  }
+
+  // Big wide jumps that are impossible to miss
+  for (let y = 500; y < RACE_LENGTH - 500; y += rand(600, 1000)) {
+    const w = JUMP_RAMP_W + rand(-60, 100);
+    jumps.push({
+      x: GAME_W / 2 + rand(-40, 40),
+      y,
+      w: Math.min(w, GAME_W - 60),
+      h: 60,
+    });
+    // remove rocks near jumps so you get a clean approach
+    for (let oi = obstacles.length - 1; oi >= 0; oi--) {
+      if (Math.abs(obstacles[oi].y - y) < 120) obstacles.splice(oi, 1);
+    }
+  }
+
+  for (let y = 400; y < RACE_LENGTH; y += rand(300, 600)) {
+    const gx = rand(100, GAME_W - 100 - GATE_W);
+    gates.push({ x: gx, y, w: GATE_W });
+  }
+
+  return { obstacles, jumps, gates };
+}
+
+function generateBots(count) {
+  const shuffled = [...BOT_NAMES].sort(() => Math.random() - 0.5);
+  const botColors = [
+    { c: "#2563eb", d: "#1e3a8a" },
+    { c: "#16a34a", d: "#14532d" },
+    { c: "#dc2626", d: "#7f1d1d" },
+    { c: "#9333ea", d: "#581c87" },
+    { c: "#ea580c", d: "#7c2d12" },
+    { c: "#0891b2", d: "#164e63" },
+    { c: "#ca8a04", d: "#713f12" },
+    { c: "#db2777", d: "#831843" },
+  ];
+  return Array.from({ length: count }, (_, i) => ({
+    name: shuffled[i],
+    x: rand(200, GAME_W - 200),
+    y: 0,
+    speed: 0,
+    baseSpeed: rand(3.2, 4.5),
+    wobble: rand(0.5, 1.5),
+    wobbleSpeed: rand(0.01, 0.03),
+    finished: false,
+    finishTime: null,
+    color: botColors[i % botColors.length].c,
+    colorDark: botColors[i % botColors.length].d,
+    rideType: Math.random() > 0.5 ? "ski" : "snowboard",
+  }));
+}
+
+// =============== DRAW REALISTIC HUMAN SKIER ===============
+function drawHumanSkier(ctx, primary, secondary, accent, skin, type, airborne) {
+  ctx.save();
+
+  if (type === "snowboard") {
+    // snowboard
+    ctx.save();
+    ctx.rotate(airborne ? 0.15 : 0);
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.moveTo(-16, 16); ctx.quadraticCurveTo(-18, 14, -15, 12);
+    ctx.lineTo(15, 12); ctx.quadraticCurveTo(18, 14, 16, 16);
+    ctx.lineTo(-16, 16); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = accent; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = secondary; ctx.fillRect(-8, 13, 16, 1.5);
+    ctx.restore();
+  } else {
+    // skis — long, narrow, with curved tips
+    ctx.lineWidth = 3; ctx.lineCap = "round";
+    ctx.strokeStyle = primary;
+    ctx.beginPath(); ctx.moveTo(-8, 8); ctx.lineTo(-8, 28); ctx.quadraticCurveTo(-8, 32, -5, 32); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(8, 8); ctx.lineTo(8, 28); ctx.quadraticCurveTo(8, 32, 11, 32); ctx.stroke();
+    // bindings
+    ctx.fillStyle = "#333";
+    ctx.fillRect(-10, 12, 5, 3);
+    ctx.fillRect(6, 12, 5, 3);
+    // poles
+    ctx.strokeStyle = "#aaa"; ctx.lineWidth = 1.5;
+    if (airborne) {
+      ctx.beginPath(); ctx.moveTo(-14, -6); ctx.lineTo(-22, -18); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(14, -6); ctx.lineTo(22, -18); ctx.stroke();
+    } else {
+      ctx.beginPath(); ctx.moveTo(-12, -2); ctx.lineTo(-20, 20); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(12, -2); ctx.lineTo(20, 20); ctx.stroke();
+      // pole baskets
+      ctx.strokeStyle = "#888"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(-20, 20, 3, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(20, 20, 3, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+
+  // Boots
+  ctx.fillStyle = "#1a1a2e";
+  ctx.beginPath();
+  ctx.roundRect(-10, 11, 7, 6, 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.roundRect(3, 11, 7, 6, 2);
+  ctx.fill();
+
+  // Legs — ski pants
+  ctx.fillStyle = accent;
+  ctx.lineWidth = 5; ctx.lineCap = "round";
+  ctx.strokeStyle = accent;
+  ctx.beginPath(); ctx.moveTo(-5, 2); ctx.quadraticCurveTo(-7, 8, -6, 14); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(5, 2); ctx.quadraticCurveTo(7, 8, 6, 14); ctx.stroke();
+
+  // Torso — ski jacket
+  ctx.fillStyle = primary;
+  ctx.beginPath();
+  ctx.moveTo(-9, -10); ctx.lineTo(9, -10);
+  ctx.quadraticCurveTo(11, -4, 10, 3);
+  ctx.lineTo(-10, 3);
+  ctx.quadraticCurveTo(-11, -4, -9, -10);
+  ctx.closePath(); ctx.fill();
+  // jacket detail — zipper
+  ctx.strokeStyle = secondary; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(0, 2); ctx.stroke();
+  // jacket pocket lines
+  ctx.strokeStyle = "rgba(0,0,0,0.15)"; ctx.lineWidth = 0.7;
+  ctx.beginPath(); ctx.moveTo(-7, -2); ctx.lineTo(-3, -2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(3, -2); ctx.lineTo(7, -2); ctx.stroke();
+
+  // Arms
+  ctx.strokeStyle = primary; ctx.lineWidth = 4.5; ctx.lineCap = "round";
+  if (airborne) {
+    // arms up/out for tricks
+    ctx.beginPath(); ctx.moveTo(-9, -7); ctx.lineTo(-18, -16); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(9, -7); ctx.lineTo(18, -16); ctx.stroke();
+  } else {
+    // arms forward in tuck
+    ctx.beginPath(); ctx.moveTo(-9, -7); ctx.lineTo(-13, 0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(9, -7); ctx.lineTo(13, 0); ctx.stroke();
+  }
+  // Gloves
+  ctx.fillStyle = accent;
+  if (airborne) {
+    ctx.beginPath(); ctx.arc(-18, -16, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(18, -16, 3, 0, Math.PI * 2); ctx.fill();
+  } else {
+    ctx.beginPath(); ctx.arc(-13, 0, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(13, 0, 3, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Neck
+  ctx.fillStyle = skin;
+  ctx.fillRect(-2.5, -13, 5, 4);
+
+  // Head
+  ctx.fillStyle = skin;
+  ctx.beginPath(); ctx.arc(0, -18, 7, 0, Math.PI * 2); ctx.fill();
+
+  // Helmet
+  ctx.fillStyle = accent;
+  ctx.beginPath(); ctx.arc(0, -19, 7.5, Math.PI * 1.15, Math.PI * -0.15); ctx.fill();
+  // helmet vent lines
+  ctx.strokeStyle = "rgba(255,255,255,0.15)"; ctx.lineWidth = 0.5;
+  ctx.beginPath(); ctx.moveTo(-3, -25); ctx.lineTo(-3, -21); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -26); ctx.lineTo(0, -21); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(3, -25); ctx.lineTo(3, -21); ctx.stroke();
+
+  // Goggles
+  ctx.fillStyle = "#fbbf24";
+  ctx.globalAlpha = 0.85;
+  ctx.beginPath(); ctx.ellipse(0, -17.5, 6.5, 3, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = "#b8860b"; ctx.lineWidth = 0.8;
+  ctx.beginPath(); ctx.ellipse(0, -17.5, 6.5, 3, 0, 0, Math.PI * 2); ctx.stroke();
+  // lens shine
+  ctx.fillStyle = "rgba(255,255,255,0.45)";
+  ctx.beginPath(); ctx.ellipse(-2, -18.5, 3, 1.2, -0.15, 0, Math.PI * 2); ctx.fill();
+
+  // Race bib
+  ctx.fillStyle = "#fff";
+  ctx.beginPath(); ctx.roundRect(-5.5, -8, 11, 8, 1.5); ctx.fill();
+  ctx.fillStyle = "#000"; ctx.font = "bold 6px sans-serif"; ctx.textAlign = "center";
+  ctx.fillText("#1", 0, -2);
+
+  ctx.restore();
+}
+
+function drawBotHuman(ctx, color, colorDark, type) {
+  ctx.save();
+  ctx.scale(0.85, 0.85);
+
+  // Equipment
+  if (type === "snowboard") {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(0, 15, 14, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = colorDark; ctx.lineWidth = 0.8; ctx.stroke();
+  } else {
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(-7, 8); ctx.lineTo(-7, 26); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(7, 8); ctx.lineTo(7, 26); ctx.stroke();
+    // poles
+    ctx.strokeStyle = "#aaa"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(-11, -1); ctx.lineTo(-17, 17); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(11, -1); ctx.lineTo(17, 17); ctx.stroke();
+  }
+
+  // Boots
+  ctx.fillStyle = "#222";
+  ctx.fillRect(-9, 12, 6, 5);
+  ctx.fillRect(3, 12, 6, 5);
+
+  // Legs
+  ctx.strokeStyle = colorDark; ctx.lineWidth = 4; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(-4, 2); ctx.lineTo(-6, 14); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(4, 2); ctx.lineTo(6, 14); ctx.stroke();
+
+  // Torso
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(-8, -8); ctx.lineTo(8, -8);
+  ctx.quadraticCurveTo(10, -2, 9, 3);
+  ctx.lineTo(-9, 3);
+  ctx.quadraticCurveTo(-10, -2, -8, -8);
+  ctx.closePath(); ctx.fill();
+
+  // Arms
+  ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(-8, -5); ctx.lineTo(-12, 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(8, -5); ctx.lineTo(12, 2); ctx.stroke();
+  // gloves
+  ctx.fillStyle = colorDark;
+  ctx.beginPath(); ctx.arc(-12, 2, 2.5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(12, 2, 2.5, 0, Math.PI * 2); ctx.fill();
+
+  // Head
+  ctx.fillStyle = "#e8b88a";
+  ctx.beginPath(); ctx.arc(0, -15, 6, 0, Math.PI * 2); ctx.fill();
+
+  // Helmet
+  ctx.fillStyle = colorDark;
+  ctx.beginPath(); ctx.arc(0, -16, 6.3, Math.PI * 1.12, Math.PI * -0.12); ctx.fill();
+
+  // Goggles
+  ctx.fillStyle = "rgba(200,220,255,0.75)";
+  ctx.beginPath(); ctx.ellipse(0, -14.5, 5, 2.2, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "rgba(0,0,0,0.3)"; ctx.lineWidth = 0.6;
+  ctx.beginPath(); ctx.ellipse(0, -14.5, 5, 2.2, 0, 0, Math.PI * 2); ctx.stroke();
+
+  ctx.restore();
+}
+
+// ===================== MAIN COMPONENT =====================
+
+export default function AlpineRush() {
+  const [screen, setScreen] = useState("title");
+  const [playerName, setPlayerName] = useState("");
+  const [rideType, setRideType] = useState("ski");
+  const [totalPoints, setTotalPoints] = useState(0);
+  const [upgrades, setUpgrades] = useState({ speed: 0, accel: 0, turning: 0, tricks: 0 });
+  const [styleIdx, setStyleIdx] = useState(0);
+  const [raceResults, setRaceResults] = useState(null);
+  const [racesWon, setRacesWon] = useState(0);
+  const [racesPlayed, setRacesPlayed] = useState(0);
+  const [isCrashed, setIsCrashed] = useState(false);
+  const canvasRef = useRef(null);
+  const gameRef = useRef(null);
+  const keysRef = useRef({});
+  const animRef = useRef(null);
+
+  const startRace = useCallback(() => {
+    const course = generateCourse();
+    const bots = generateBots(BOT_COUNT);
+    const baseTopSpeed = 4.0 + upgrades.speed * 0.6;
+    const baseAccel = 0.04 + upgrades.accel * 0.012;
+    const baseTurn = 3.5 + upgrades.turning * 0.7;
+    const trickMult = 1.0 + upgrades.tricks * 0.35;
+
+    gameRef.current = {
+      player: {
+        x: GAME_W / 2, y: 0, vx: 0, vy: 0, speed: 0,
+        topSpeed: baseTopSpeed, accel: baseAccel, turnSpeed: baseTurn, trickMult,
+        airborne: false, airTime: 0, jumpHeight: 0,
+        trickAngle: 0, trickScore: 0, trickCombo: [],
+        crashed: false, crashTimer: 0, finished: false, finishTime: null, gatesPassed: 0,
+        lastY: 0,
+      },
+      bots, course,
+      camera: { y: 0 },
+      time: 0, raceStarted: false, countdown: 3.5,
+      snowParticles: Array.from({ length: 60 }, () => ({
+        x: rand(0, GAME_W), y: rand(0, GAME_H), s: rand(1, 3), sp: rand(0.5, 2),
+      })),
+      slowMo: false, slowMoTimer: 0,
+      pointsEarned: 0, pointsLost: 0, trickLog: [], speedKmh: 0,
+      trailParticles: [], floatingTexts: [],
+    };
+    setScreen("race");
+    setIsCrashed(false);
+    keysRef.current = {};
+  }, [upgrades]);
+
+  useEffect(() => {
+    const down = (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+      keysRef.current[e.key.toLowerCase()] = true;
+      e.preventDefault();
+    };
+    const up = (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+      keysRef.current[e.key.toLowerCase()] = false;
+    };
+    window.addEventListener("keydown", down, { passive: false });
+    window.addEventListener("keyup", up);
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+  }, []);
+
+  useEffect(() => {
+    if (screen !== "race") { if (animRef.current) cancelAnimationFrame(animRef.current); return; }
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    let lastTime = performance.now();
+
+    function loop(now) {
+      const rawDt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+      const g = gameRef.current;
+      if (!g) return;
+
+      const dt = g.slowMo ? rawDt * 0.25 : rawDt;
+      const keys = keysRef.current;
+      const p = g.player;
+      const style = STYLE_COLORS[styleIdx];
+
+      if (g.countdown > 0) {
+        g.countdown -= rawDt;
+        if (g.countdown <= 0) g.raceStarted = true;
+      }
+
+      if (g.raceStarted && !p.finished) {
+        g.time += dt;
+        if (p.crashed) { p.crashTimer -= dt; if (p.crashTimer <= 0) { p.crashed = false; setIsCrashed(false); } }
+
+        if (!p.crashed) {
+          p.speed = Math.min(p.speed + p.accel * dt * 60, p.topSpeed);
+          const turnAmt = p.turnSpeed * dt * 60;
+          if (keys["arrowleft"] || keys["a"]) p.vx = -turnAmt;
+          else if (keys["arrowright"] || keys["d"]) p.vx = turnAmt;
+          else p.vx *= 0.88;
+          if (keys["arrowdown"] || keys["s"]) p.speed = Math.min(p.speed + p.accel * 0.5 * dt * 60, p.topSpeed * 1.25);
+          if (keys["arrowup"] || keys["w"]) p.speed *= 0.97;
+
+          p.x += p.vx;
+          p.lastY = p.y;
+          p.y += p.speed;
+          p.x = clamp(p.x, 30, GAME_W - 30);
+          g.speedKmh = lerp(g.speedKmh, (p.speed / (p.topSpeed * 1.25)) * 130, 0.1);
+
+          if (Math.random() < 0.4 && !p.airborne) {
+            g.trailParticles.push({
+              x: p.x + rand(-6, 6), y: p.y - g.camera.y + GAME_H * 0.35,
+              life: 0.8, maxLife: 0.8, size: rand(2, 5),
+            });
+          }
+        }
+
+        // ========= JUMP DETECTION — sweep between lastY and y =========
+        if (!p.airborne && !p.crashed) {
+          for (const j of g.course.jumps) {
+            const yMin = Math.min(p.lastY, p.y);
+            const yMax = Math.max(p.lastY, p.y);
+            // generous detection: within 40px before to 40px after the ramp center
+            const withinY = yMax >= (j.y - j.h - 20) && yMin <= (j.y + j.h + 20);
+            const withinX = Math.abs(p.x - j.x) < j.w / 2;
+            if (withinY && withinX) {
+              p.airborne = true;
+              p.airTime = 0;
+              p.jumpHeight = 0;
+              p.trickAngle = 0;
+              p.trickCombo = [];
+              p.trickScore = 0;
+              g.slowMo = true;
+              g.slowMoTimer = 3.5;
+              for (let k = 0; k < 18; k++) {
+                g.trailParticles.push({
+                  x: p.x + rand(-35, 35),
+                  y: p.y - g.camera.y + GAME_H * 0.35 + rand(-5, 5),
+                  life: 1.2, maxLife: 1.2, size: rand(3, 8), spray: true,
+                });
+              }
+              break;
+            }
+          }
+        }
+
+        if (p.airborne) {
+          p.airTime += dt;
+          p.jumpHeight = Math.sin(Math.min(p.airTime / 2.5, 1) * Math.PI) * 55;
+          g.slowMoTimer -= rawDt;
+
+          if (keys["1"] || keys["q"]) { p.trickAngle += 10; addTrick(g, 0); }
+          if (keys["2"] || keys["e"]) { p.trickAngle += 14; addTrick(g, 1); }
+          if (keys["3"] || keys["r"]) { p.trickAngle += 8; addTrick(g, 2); }
+          if (keys["4"] || keys["t"]) { p.trickAngle += 12; addTrick(g, 3); }
+          if (keys[" "]) { addTrick(g, randInt(4, 7)); }
+
+          if (g.slowMoTimer <= 0 || p.airTime > 2.8) {
+            p.airborne = false;
+            g.slowMo = false;
+            const pts = Math.round(p.trickScore * p.trickMult);
+            if (pts > 0) {
+              g.pointsEarned += pts;
+              g.trickLog.push({ tricks: [...p.trickCombo], points: pts, time: g.time });
+              g.floatingTexts.push({ text: `+${pts} pts!`, x: p.x, y: GAME_H * 0.35 - 60, life: 2 });
+            }
+            p.trickScore = 0; p.trickCombo = []; p.jumpHeight = 0;
+          }
+        }
+
+        // collisions
+        if (!p.crashed && !p.airborne) {
+          for (const ob of g.course.obstacles) {
+            if (distFn(p.x, p.y, ob.x, ob.y) < ob.size / 2 + 10) {
+              p.crashed = true; p.crashTimer = 1.2; p.speed *= 0.15; g.pointsLost += 10;
+              setIsCrashed(true);
+              g.floatingTexts.push({ text: "-10!", x: p.x, y: GAME_H * 0.35 - 30, life: 1.5, bad: true });
+              for (let i = 0; i < 12; i++) {
+                g.trailParticles.push({
+                  x: p.x + rand(-18, 18), y: p.y - g.camera.y + GAME_H * 0.35,
+                  life: 0.7, maxLife: 0.7, size: rand(3, 8), crash: true,
+                });
+              }
+              break;
+            }
+          }
+        }
+
+        for (const gate of g.course.gates) {
+          if (!gate.passed && Math.abs(p.y - gate.y) < 20 && p.x > gate.x && p.x < gate.x + gate.w) {
+            gate.passed = true; p.gatesPassed++; g.pointsEarned += 15;
+            g.floatingTexts.push({ text: "+15 Gate!", x: p.x, y: GAME_H * 0.35 - 40, life: 1.5 });
+          }
+        }
+
+        if (p.y >= RACE_LENGTH) { p.finished = true; p.finishTime = g.time; }
+        g.camera.y = lerp(g.camera.y, p.y - GAME_H * 0.35, 0.08);
+      }
+
+      // bots
+      if (g.raceStarted) {
+        for (const b of g.bots) {
+          if (b.finished) continue;
+          b.speed = lerp(b.speed, b.baseSpeed + rand(-0.3, 0.3), 0.05);
+          b.y += b.speed * (g.slowMo ? 0.25 : 1);
+          b.x += Math.sin(b.y * b.wobbleSpeed) * b.wobble;
+          b.x = clamp(b.x, 40, GAME_W - 40);
+          for (const ob of g.course.obstacles) {
+            if (Math.abs(b.y - ob.y) < 80 && Math.abs(b.x - ob.x) < 40) b.x += (b.x < ob.x ? -2.5 : 2.5);
+          }
+          if (b.y >= RACE_LENGTH) { b.finished = true; b.finishTime = g.time; }
+        }
+      }
+
+      if (p.finished && g.bots.every(b => b.finished)) { finishRace(g); return; }
+      if (p.finished && g.time - p.finishTime > 5) {
+        g.bots.forEach(b => { if (!b.finished) { b.finished = true; b.finishTime = g.time; } });
+        finishRace(g); return;
+      }
+
+      g.trailParticles = g.trailParticles.filter(tp => { tp.life -= rawDt; return tp.life > 0; });
+      g.floatingTexts = g.floatingTexts.filter(ft => { ft.life -= rawDt; ft.y -= rawDt * 30; return ft.life > 0; });
+      g.snowParticles.forEach(sp => {
+        sp.y += sp.sp; sp.x += Math.sin(now * 0.001 + sp.x) * 0.3;
+        if (sp.y > GAME_H) { sp.y = 0; sp.x = rand(0, GAME_W); }
+      });
+
+      // =================== RENDER ===================
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, GAME_H);
+      skyGrad.addColorStop(0, "#6CB4EE"); skyGrad.addColorStop(0.35, "#A8D1E7"); skyGrad.addColorStop(1, "#E4EFF7");
+      ctx.fillStyle = skyGrad; ctx.fillRect(0, 0, GAME_W, GAME_H);
+
+      // mountains
+      ctx.fillStyle = "#c5d5e4";
+      ctx.beginPath(); ctx.moveTo(0, 95);
+      for (let mx = 0; mx <= GAME_W; mx += 30) ctx.lineTo(mx, 55 + Math.sin(mx * 0.012 + 1) * 28 + Math.sin(mx * 0.028) * 15);
+      ctx.lineTo(GAME_W, GAME_H); ctx.lineTo(0, GAME_H); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#d8e4ee";
+      ctx.beginPath(); ctx.moveTo(0, 100);
+      for (let mx = 0; mx <= GAME_W; mx += 30) ctx.lineTo(mx, 75 + Math.sin(mx * 0.015 + 3) * 20 + Math.sin(mx * 0.035) * 10);
+      ctx.lineTo(GAME_W, GAME_H); ctx.lineTo(0, GAME_H); ctx.closePath(); ctx.fill();
+
+      ctx.fillStyle = "#EDF2F7"; ctx.fillRect(0, 100, GAME_W, GAME_H);
+
+      ctx.strokeStyle = "rgba(170,195,215,0.2)"; ctx.lineWidth = 1;
+      for (let i = 0; i < 14; i++) {
+        const ly = ((i * 100 - g.camera.y * 0.3) % GAME_H + GAME_H) % GAME_H;
+        ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(GAME_W, ly); ctx.stroke();
+      }
+
+      for (let ym = 0; ym < RACE_LENGTH; ym += 200) {
+        const sy = ym - g.camera.y + GAME_H * 0.35;
+        if (sy < -20 || sy > GAME_H + 20) continue;
+        ctx.fillStyle = "#e74c3c"; ctx.fillRect(5, sy, 5, 10); ctx.fillRect(GAME_W - 10, sy, 5, 10);
+      }
+
+      const prog = clamp(p.y / RACE_LENGTH, 0, 1);
+      const finishSy = RACE_LENGTH - g.camera.y + GAME_H * 0.35;
+
+      // gates
+      for (const gate of g.course.gates) {
+        const gy = gate.y - g.camera.y + GAME_H * 0.35;
+        if (gy < -30 || gy > GAME_H + 30) continue;
+        const gc = gate.passed ? "#22c55e" : "#3b82f6";
+        ctx.strokeStyle = gc; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(gate.x, gy - 22); ctx.lineTo(gate.x, gy + 5); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(gate.x + gate.w, gy - 22); ctx.lineTo(gate.x + gate.w, gy + 5); ctx.stroke();
+        ctx.fillStyle = gc + "55"; ctx.fillRect(gate.x + 2, gy - 22, 14, 10);
+        ctx.fillRect(gate.x + gate.w - 16, gy - 22, 14, 10);
+        ctx.setLineDash([6, 4]); ctx.strokeStyle = gc + "77"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(gate.x, gy); ctx.lineTo(gate.x + gate.w, gy); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // jumps
+      for (const j of g.course.jumps) {
+        const jy = j.y - g.camera.y + GAME_H * 0.35;
+        if (jy < -80 || jy > GAME_H + 80) continue;
+        ctx.fillStyle = "rgba(100,160,220,0.1)";
+        ctx.beginPath(); ctx.ellipse(j.x, jy + 10, j.w / 2 + 15, 22, 0, 0, Math.PI * 2); ctx.fill();
+        const rG = ctx.createLinearGradient(j.x - j.w / 2, jy - 25, j.x + j.w / 2, jy + 25);
+        rG.addColorStop(0, "rgba(180,220,255,0.1)"); rG.addColorStop(0.5, "rgba(120,190,255,0.5)"); rG.addColorStop(1, "rgba(180,220,255,0.1)");
+        ctx.fillStyle = rG;
+        ctx.beginPath();
+        ctx.moveTo(j.x - j.w / 2, jy + 22);
+        ctx.quadraticCurveTo(j.x - j.w / 4, jy - 28, j.x, jy - 35);
+        ctx.quadraticCurveTo(j.x + j.w / 4, jy - 28, j.x + j.w / 2, jy + 22);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(70,150,235,0.5)"; ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(j.x - j.w / 2, jy + 22);
+        ctx.quadraticCurveTo(j.x - j.w / 4, jy - 28, j.x, jy - 35);
+        ctx.quadraticCurveTo(j.x + j.w / 4, jy - 28, j.x + j.w / 2, jy + 22);
+        ctx.stroke();
+        ctx.fillStyle = "rgba(255,255,255,0.6)";
+        for (let sp = 0; sp < 8; sp++) {
+          const sx = j.x + (sp - 3.5) * (j.w / 10);
+          ctx.beginPath(); ctx.arc(sx, jy - 25 + Math.abs(sp - 3.5) * 5, 1.5, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = "rgba(59,130,246,0.85)"; ctx.font = "bold 13px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText("⛷ JUMP RAMP ⛷", j.x, jy + 38);
+      }
+
+      // obstacles
+      for (const ob of g.course.obstacles) {
+        const oy = ob.y - g.camera.y + GAME_H * 0.35;
+        if (oy < -30 || oy > GAME_H + 30) continue;
+        if (ob.type === "rock") {
+          ctx.fillStyle = "rgba(0,0,0,0.1)";
+          ctx.beginPath(); ctx.ellipse(ob.x + 3, oy + ob.size / 3 + 4, ob.size / 2, ob.size / 6, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#6b7280";
+          ctx.beginPath();
+          ctx.moveTo(ob.x, oy - ob.size / 2); ctx.lineTo(ob.x + ob.size / 2, oy - ob.size / 5);
+          ctx.lineTo(ob.x + ob.size / 2.3, oy + ob.size / 3); ctx.lineTo(ob.x - ob.size / 2.3, oy + ob.size / 3);
+          ctx.lineTo(ob.x - ob.size / 2, oy - ob.size / 5); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = "#8b95a0";
+          ctx.beginPath();
+          ctx.moveTo(ob.x - 1, oy - ob.size / 2); ctx.lineTo(ob.x + ob.size / 3, oy - ob.size / 5);
+          ctx.lineTo(ob.x, oy + ob.size / 6); ctx.lineTo(ob.x - ob.size / 3, oy - ob.size / 6); ctx.closePath(); ctx.fill();
+          ctx.strokeStyle = "#4b5563"; ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(ob.x, oy - ob.size / 2); ctx.lineTo(ob.x + ob.size / 2, oy - ob.size / 5);
+          ctx.lineTo(ob.x + ob.size / 2.3, oy + ob.size / 3); ctx.lineTo(ob.x - ob.size / 2.3, oy + ob.size / 3);
+          ctx.lineTo(ob.x - ob.size / 2, oy - ob.size / 5); ctx.closePath(); ctx.stroke();
+          ctx.fillStyle = "#ef4444"; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "center";
+          ctx.fillText("⚠", ob.x, oy - ob.size / 2 - 6);
+        } else {
+          ctx.fillStyle = "#5b3a1a"; ctx.fillRect(ob.x - 3, oy, 6, 14);
+          ctx.fillStyle = "#166534";
+          ctx.beginPath(); ctx.moveTo(ob.x, oy - ob.size); ctx.lineTo(ob.x + ob.size / 1.8, oy + 2); ctx.lineTo(ob.x - ob.size / 1.8, oy + 2); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = "#15803d";
+          ctx.beginPath(); ctx.moveTo(ob.x, oy - ob.size * 0.6); ctx.lineTo(ob.x + ob.size / 2.2, oy + 5); ctx.lineTo(ob.x - ob.size / 2.2, oy + 5); ctx.closePath(); ctx.fill();
+        }
+      }
+
+      // finish
+      if (finishSy > -20 && finishSy < GAME_H + 20) {
+        for (let fx = 0; fx < GAME_W; fx += 16) {
+          const r2 = Math.floor(fx / 16);
+          ctx.fillStyle = r2 % 2 === 0 ? "#111" : "#fff"; ctx.fillRect(fx, finishSy - 8, 8, 8);
+          ctx.fillStyle = r2 % 2 === 0 ? "#fff" : "#111"; ctx.fillRect(fx + 8, finishSy - 8, 8, 8);
+          ctx.fillStyle = r2 % 2 === 0 ? "#fff" : "#111"; ctx.fillRect(fx, finishSy, 8, 8);
+          ctx.fillStyle = r2 % 2 === 0 ? "#111" : "#fff"; ctx.fillRect(fx + 8, finishSy, 8, 8);
+        }
+        ctx.font = "bold 18px sans-serif"; ctx.fillStyle = "#dc2626"; ctx.textAlign = "center";
+        ctx.fillText("🏁 FINISH", GAME_W / 2, finishSy - 16);
+      }
+
+      // bots
+      for (const b of g.bots) {
+        const by = b.y - g.camera.y + GAME_H * 0.35;
+        if (by < -40 || by > GAME_H + 40) continue;
+        ctx.save(); ctx.translate(b.x, by);
+        drawBotHuman(ctx, b.color, b.colorDark, b.rideType);
+        ctx.restore();
+        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        roundRect(ctx, b.x - 24, by - 28, 48, 14, 4); ctx.fill();
+        ctx.fillStyle = "#fff"; ctx.font = "bold 9px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(b.name, b.x, by - 18);
+      }
+
+      // trail particles
+      for (const tp of g.trailParticles) {
+        const alpha = tp.life / tp.maxLife;
+        ctx.fillStyle = tp.crash ? `rgba(239,68,68,${alpha})` : tp.spray ? `rgba(200,230,255,${alpha * 0.8})` : `rgba(200,220,240,${alpha * 0.5})`;
+        ctx.beginPath(); ctx.arc(tp.x, tp.y, tp.size * alpha, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // player
+      const playerScreenY = GAME_H * 0.35;
+      if (p.crashed) {
+        ctx.save(); ctx.translate(p.x, playerScreenY); ctx.rotate(Math.sin(now * 0.02) * 0.5);
+        ctx.font = "34px sans-serif"; ctx.textAlign = "center"; ctx.fillText("💥", 0, 8);
+        ctx.restore();
+      } else if (p.airborne) {
+        ctx.save();
+        ctx.translate(p.x, playerScreenY - p.jumpHeight);
+        ctx.rotate((p.trickAngle * Math.PI) / 180);
+        drawHumanSkier(ctx, style.primary, style.secondary, style.accent, style.skin, rideType, true);
+        ctx.restore();
+        ctx.fillStyle = `rgba(0,0,0,${0.18 - p.jumpHeight * 0.002})`;
+        ctx.beginPath(); ctx.ellipse(p.x, playerScreenY + 14, 14 - p.jumpHeight * 0.08, 5, 0, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.save(); ctx.translate(p.x, playerScreenY);
+        ctx.rotate(-p.vx * 0.04);
+        drawHumanSkier(ctx, style.primary, style.secondary, style.accent, style.skin, rideType, false);
+        ctx.restore();
+      }
+
+      // trick display
+      if (p.airborne && p.trickCombo.length > 0) {
+        ctx.save(); ctx.shadowColor = "#000"; ctx.shadowBlur = 5;
+        ctx.fillStyle = "#fbbf24"; ctx.font = "bold 20px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(p.trickCombo[p.trickCombo.length - 1], p.x, playerScreenY - p.jumpHeight - 40);
+        ctx.fillStyle = "#fff"; ctx.font = "bold 14px monospace";
+        ctx.fillText(`+${Math.round(p.trickScore * p.trickMult)} pts`, p.x, playerScreenY - p.jumpHeight - 22);
+        ctx.restore();
+      }
+
+      // floating texts
+      for (const ft of g.floatingTexts) {
+        ctx.globalAlpha = clamp(ft.life, 0, 1);
+        ctx.fillStyle = ft.bad ? "#ef4444" : "#22c55e";
+        ctx.font = "bold 17px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(ft.text, ft.x, ft.y);
+        ctx.globalAlpha = 1;
+      }
+
+      // slow mo
+      if (g.slowMo) {
+        const vig = ctx.createRadialGradient(GAME_W / 2, GAME_H / 2, GAME_H * 0.25, GAME_W / 2, GAME_H / 2, GAME_H * 0.7);
+        vig.addColorStop(0, "rgba(0,0,0,0)"); vig.addColorStop(1, "rgba(0,20,60,0.12)");
+        ctx.fillStyle = vig; ctx.fillRect(0, 0, GAME_W, GAME_H);
+        ctx.fillStyle = "rgba(255,200,50,0.95)"; ctx.font = "bold 15px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText("✦ SLO-MO — TRICKS: [1][2][3][4][SPACE] ✦", GAME_W / 2, 28);
+        const bW = 220; const bP = clamp(g.slowMoTimer / 3.5, 0, 1);
+        ctx.fillStyle = "rgba(0,0,0,0.3)"; roundRect(ctx, GAME_W / 2 - bW / 2, 36, bW, 8, 4); ctx.fill();
+        ctx.fillStyle = "#fbbf24"; roundRect(ctx, GAME_W / 2 - bW / 2, 36, bW * bP, 8, 4); ctx.fill();
+      }
+
+      // snow
+      ctx.fillStyle = "rgba(255,255,255,0.6)";
+      g.snowParticles.forEach(sp => { ctx.beginPath(); ctx.arc(sp.x, sp.y, sp.s, 0, Math.PI * 2); ctx.fill(); });
+
+      // HUD speed
+      ctx.fillStyle = "rgba(8,18,35,0.75)"; roundRect(ctx, 14, GAME_H - 78, 145, 62, 10); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.font = "bold 32px monospace"; ctx.textAlign = "left";
+      ctx.fillText(`${Math.round(g.speedKmh)}`, 24, GAME_H - 30);
+      ctx.font = "11px sans-serif"; ctx.fillStyle = "#7094b8"; ctx.fillText("km/h", 100, GAME_H - 32);
+      const sPct = clamp(g.speedKmh / 130, 0, 1);
+      ctx.fillStyle = "rgba(255,255,255,0.08)"; roundRect(ctx, 24, GAME_H - 22, 125, 6, 3); ctx.fill();
+      ctx.fillStyle = g.speedKmh > 100 ? "#ef4444" : g.speedKmh > 70 ? "#fbbf24" : "#22c55e";
+      roundRect(ctx, 24, GAME_H - 22, 125 * sPct, 6, 3); ctx.fill();
+
+      // HUD points
+      ctx.fillStyle = "rgba(8,18,35,0.75)"; roundRect(ctx, GAME_W - 158, GAME_H - 78, 143, 62, 10); ctx.fill();
+      ctx.fillStyle = "#fbbf24"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "right"; ctx.fillText("POINTS", GAME_W - 24, GAME_H - 58);
+      ctx.fillStyle = "#22c55e"; ctx.font = "bold 26px monospace"; ctx.fillText(`+${g.pointsEarned}`, GAME_W - 24, GAME_H - 30);
+      if (g.pointsLost > 0) { ctx.fillStyle = "#ef4444"; ctx.font = "bold 13px monospace"; ctx.fillText(`-${g.pointsLost}`, GAME_W - 24, GAME_H - 18); }
+
+      // timer
+      ctx.fillStyle = "rgba(8,18,35,0.75)"; roundRect(ctx, GAME_W / 2 - 60, 8, 120, 38, 10); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.font = "bold 20px monospace"; ctx.textAlign = "center"; ctx.fillText(formatTime(g.time), GAME_W / 2, 34);
+
+      // progress
+      ctx.fillStyle = "rgba(0,0,0,0.3)"; roundRect(ctx, GAME_W / 2 - 82, 52, 164, 10, 5); ctx.fill();
+      ctx.fillStyle = style.primary; roundRect(ctx, GAME_W / 2 - 82, 52, 164 * prog, 10, 5); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.font = "bold 8px sans-serif"; ctx.textAlign = "center"; ctx.fillText(`${Math.round(prog * 100)}%`, GAME_W / 2, 60);
+
+      // name
+      ctx.fillStyle = "rgba(8,18,35,0.65)";
+      const nW = Math.max(ctx.measureText(playerName || "Skier").width + 28, 85);
+      roundRect(ctx, 14, 8, nW, 30, 8); ctx.fill();
+      ctx.fillStyle = style.primary; ctx.font = "bold 15px sans-serif"; ctx.textAlign = "left"; ctx.fillText(playerName || "Skier", 28, 28);
+
+      // minimap
+      ctx.fillStyle = "rgba(8,18,35,0.6)"; roundRect(ctx, GAME_W - 44, 68, 30, 158, 6); ctx.fill();
+      const mmY = 72 + (p.y / RACE_LENGTH) * 150;
+      ctx.fillStyle = style.primary; ctx.beginPath(); ctx.arc(GAME_W - 29, clamp(mmY, 74, 222), 5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(GAME_W - 29, clamp(mmY, 74, 222), 5, 0, Math.PI * 2); ctx.stroke();
+      for (const b of g.bots) {
+        const bmmY = 72 + (b.y / RACE_LENGTH) * 150;
+        ctx.fillStyle = b.color; ctx.beginPath(); ctx.arc(GAME_W - 29, clamp(bmmY, 74, 222), 3.5, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // countdown
+      if (g.countdown > 0 && g.countdown < 3.5) {
+        const num = Math.ceil(g.countdown);
+        ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(0, 0, GAME_W, GAME_H);
+        ctx.fillStyle = "#fff"; ctx.font = "bold 100px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(num > 0 ? num : "GO!", GAME_W / 2, GAME_H / 2 + 30);
+        ctx.fillStyle = "#7094b8"; ctx.font = "16px sans-serif"; ctx.fillText("Get ready...", GAME_W / 2, GAME_H / 2 + 58);
+      }
+
+      animRef.current = requestAnimationFrame(loop);
+    }
+    animRef.current = requestAnimationFrame(loop);
+    return () => { if (animRef.current) cancelAnimationFrame(animRef.current); };
+  }, [screen, styleIdx, playerName, rideType]);
+
+  function addTrick(g, idx) {
+    const p = g.player;
+    const name = TRICK_NAMES[idx];
+    if (p.trickCombo.length === 0 || p.trickCombo[p.trickCombo.length - 1] !== name) {
+      p.trickCombo.push(name);
+      p.trickScore += (15 + idx * 8) * (1 + p.trickCombo.length * 0.15);
+    }
+  }
+
+  function finishRace(g) {
+    const p = g.player;
+    const allRacers = [
+      { name: playerName || "You", time: p.finishTime, isPlayer: true },
+      ...g.bots.map(b => ({ name: b.name, time: b.finishTime, isPlayer: false })),
+    ].sort((a, b) => a.time - b.time);
+    const position = allRacers.findIndex(r => r.isPlayer) + 1;
+    const posBonus = [0, 100, 60, 30, 10][position] || 0;
+    const gateBonus = p.gatesPassed * 15;
+    const trickTotal = g.trickLog.reduce((s, t) => s + t.points, 0);
+    const net = posBonus + gateBonus + trickTotal - g.pointsLost;
+    setTotalPoints(prev => prev + net);
+    setRacesPlayed(prev => prev + 1);
+    if (position === 1) setRacesWon(prev => prev + 1);
+    setRaceResults({ position, standings: allRacers, time: p.finishTime, positionBonus: posBonus, gateBonus, gates: p.gatesPassed, trickPoints: trickTotal, tricks: g.trickLog, crashPenalty: g.pointsLost, totalEarned: net });
+    setScreen("results");
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath(); ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r); ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h); ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r); ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+  }
+
+  function formatTime(t) {
+    if (!t && t !== 0) return "0:00.0";
+    const m = Math.floor(t / 60);
+    const s = (t % 60).toFixed(1);
+    return `${m}:${s.padStart(4, "0")}`;
+  }
+
+  const buyUpgrade = (key) => {
+    const lvl = upgrades[key];
+    const def = UPGRADE_DEFS.find(d => d.key === key);
+    if (lvl >= def.max) return;
+    const cost = def.cost[lvl];
+    if (totalPoints < cost) return;
+    setTotalPoints(prev => prev - cost);
+    setUpgrades(u => ({ ...u, [key]: u[key] + 1 }));
+  };
+
+  // =================== SCREENS ===================
+
+  if (screen === "title") {
+    return (
+      <div style={{ width: "100%", minHeight: "100vh", background: "linear-gradient(160deg, #0b1d33, #132e50 40%, #0f2540)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", fontFamily: "'Segoe UI', sans-serif", color: "#fff", padding: 20 }}>
+        <div style={{ textAlign: "center", marginBottom: 36 }}>
+          <div style={{ fontSize: 56 }}>⛷️</div>
+          <h1 style={{ fontSize: 54, fontWeight: 900, margin: 0, letterSpacing: -2, background: "linear-gradient(90deg, #38bdf8, #fbbf24, #f97316)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>ALPINE RUSH</h1>
+          <p style={{ color: "#5a7a9a", fontSize: 14, marginTop: 6, fontStyle: "italic" }}>Downhill Racing Championship</p>
+        </div>
+        <div style={{ background: "rgba(255,255,255,0.06)", borderRadius: 18, padding: "32px 40px", border: "1px solid rgba(255,255,255,0.08)", width: 340, boxShadow: "0 8px 40px rgba(0,0,0,0.3)" }}>
+          <label style={{ fontSize: 11, color: "#5a7a9a", textTransform: "uppercase", letterSpacing: 1.5 }}>Your Name</label>
+          <input value={playerName} onChange={e => setPlayerName(e.target.value)} placeholder="Enter name..." maxLength={16}
+            style={{ width: "100%", padding: "12px 16px", borderRadius: 10, border: "2px solid rgba(255,255,255,0.1)", background: "rgba(0,0,0,0.3)", color: "#fff", fontSize: 18, fontWeight: 700, marginTop: 6, marginBottom: 20, outline: "none", boxSizing: "border-box" }} />
+          <label style={{ fontSize: 11, color: "#5a7a9a", textTransform: "uppercase", letterSpacing: 1.5, display: "block", marginBottom: 8 }}>Ride Style</label>
+          <div style={{ display: "flex", gap: 10, marginBottom: 24 }}>
+            {[["ski", "⛷️ Ski"], ["snowboard", "🏂 Snowboard"]].map(([v, l]) => (
+              <button key={v} onClick={() => setRideType(v)} style={{ flex: 1, padding: "12px 0", borderRadius: 10, border: `2px solid ${rideType === v ? "#38bdf8" : "rgba(255,255,255,0.1)"}`, background: rideType === v ? "rgba(56,189,248,0.15)" : "rgba(0,0,0,0.2)", color: "#fff", fontSize: 16, fontWeight: 700, cursor: "pointer" }}>{l}</button>
+            ))}
+          </div>
+          <button onClick={() => { if (playerName.trim()) setScreen("menu"); }} style={{ width: "100%", padding: "15px 0", borderRadius: 12, border: "none", background: playerName.trim() ? "linear-gradient(135deg, #f97316, #fbbf24)" : "rgba(255,255,255,0.06)", color: playerName.trim() ? "#000" : "#444", fontSize: 18, fontWeight: 800, cursor: playerName.trim() ? "pointer" : "default", boxShadow: playerName.trim() ? "0 4px 24px rgba(249,115,22,0.3)" : "none" }}>HIT THE SLOPES →</button>
+        </div>
+        <p style={{ color: "#3d5a78", fontSize: 11, marginTop: 20 }}>Arrow Keys / WASD to steer • 1-4 / Space for tricks on jumps</p>
+      </div>
+    );
+  }
+
+  if (screen === "menu") {
+    const st = STYLE_COLORS[styleIdx];
+    return (
+      <div style={{ width: "100%", minHeight: "100vh", background: "linear-gradient(160deg, #0b1428, #16253d)", fontFamily: "'Segoe UI', sans-serif", color: "#fff", padding: 24, boxSizing: "border-box" }}>
+        <div style={{ maxWidth: 760, margin: "0 auto" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 26, fontWeight: 800 }}>⛷️ Base Lodge</h2>
+              <p style={{ color: "#5a7a9a", margin: "4px 0 0", fontSize: 13 }}>{playerName} • {rideType === "ski" ? "⛷️" : "🏂"} • {racesWon}W / {racesPlayed} races</p>
+            </div>
+            <div style={{ background: "rgba(251,191,36,0.1)", borderRadius: 12, padding: "10px 22px", border: "1px solid rgba(251,191,36,0.2)" }}>
+              <span style={{ fontSize: 11, color: "#b8860b" }}>POINTS</span>
+              <div style={{ fontSize: 28, fontWeight: 900, color: "#fbbf24" }}>{totalPoints}</div>
+            </div>
+          </div>
+          <button onClick={startRace} style={{ width: "100%", padding: "18px 0", borderRadius: 14, border: "none", background: `linear-gradient(135deg, ${st.primary}, ${st.accent})`, color: "#fff", fontSize: 22, fontWeight: 800, cursor: "pointer", marginBottom: 28, boxShadow: `0 4px 28px ${st.primary}44` }}>🏁 START RACE</button>
+
+          <h3 style={{ fontSize: 14, fontWeight: 700, color: "#5a7a9a", marginBottom: 12, textTransform: "uppercase", letterSpacing: 1.5 }}>Upgrades</h3>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 28 }}>
+            {UPGRADE_DEFS.map(def => {
+              const lvl = upgrades[def.key]; const maxed = lvl >= def.max;
+              const cost = maxed ? null : def.cost[lvl]; const canBuy = !maxed && totalPoints >= cost;
+              return (
+                <div key={def.key} style={{ background: "rgba(255,255,255,0.04)", borderRadius: 12, padding: 16, border: "1px solid rgba(255,255,255,0.05)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
+                    <span style={{ fontSize: 20 }}>{def.icon}</span>
+                    <span style={{ fontSize: 10, color: "#5a7a9a" }}>LVL {lvl}/{def.max}</span>
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 2 }}>{def.name}</div>
+                  <div style={{ fontSize: 11, color: "#5a7a9a", marginBottom: 10 }}>{def.desc}</div>
+                  <div style={{ display: "flex", gap: 3, marginBottom: 10 }}>
+                    {Array.from({ length: def.max }, (_, i) => (<div key={i} style={{ flex: 1, height: 5, borderRadius: 3, background: i < lvl ? st.primary : "rgba(255,255,255,0.07)" }} />))}
+                  </div>
+                  <button onClick={() => buyUpgrade(def.key)} disabled={!canBuy} style={{ width: "100%", padding: "8px 0", borderRadius: 8, border: "none", background: maxed ? "rgba(34,197,94,0.12)" : canBuy ? "rgba(251,191,36,0.15)" : "rgba(255,255,255,0.03)", color: maxed ? "#22c55e" : canBuy ? "#fbbf24" : "#3d5a6e", fontSize: 13, fontWeight: 700, cursor: canBuy ? "pointer" : "default" }}>{maxed ? "✓ MAXED" : `${cost} pts`}</button>
+                </div>
+              );
+            })}
+          </div>
+
+          <h3 style={{ fontSize: 14, fontWeight: 700, color: "#5a7a9a", marginBottom: 12, textTransform: "uppercase", letterSpacing: 1.5 }}>Style</h3>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8, marginBottom: 28 }}>
+            {STYLE_COLORS.map((s, i) => (
+              <button key={i} onClick={() => setStyleIdx(i)} style={{ padding: "12px 8px", borderRadius: 10, border: `2px solid ${styleIdx === i ? s.primary : "rgba(255,255,255,0.05)"}`, background: styleIdx === i ? `${s.primary}15` : "rgba(255,255,255,0.02)", cursor: "pointer", textAlign: "center" }}>
+                <div style={{ display: "flex", gap: 3, justifyContent: "center", marginBottom: 6 }}>
+                  <div style={{ width: 14, height: 14, borderRadius: "50%", background: s.primary }} />
+                  <div style={{ width: 14, height: 14, borderRadius: "50%", background: s.secondary }} />
+                  <div style={{ width: 14, height: 14, borderRadius: "50%", background: s.accent }} />
+                </div>
+                <div style={{ fontSize: 10, color: styleIdx === i ? s.primary : "#5a7a9a", fontWeight: 600 }}>{s.name}</div>
+              </button>
+            ))}
+          </div>
+
+          <div style={{ background: "rgba(255,255,255,0.03)", borderRadius: 12, padding: 16, border: "1px solid rgba(255,255,255,0.04)" }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "#5a7a9a", marginBottom: 8 }}>CONTROLS</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontSize: 12, color: "#7094b8" }}>
+              <span>← → / A D — Steer</span><span>↓ / S — Tuck (boost)</span>
+              <span>↑ / W — Brake</span><span>1-4 / Q E R T / Space — Tricks</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (screen === "results" && raceResults) {
+    const r = raceResults; const st = STYLE_COLORS[styleIdx];
+    const medals = ["🥇", "🥈", "🥉", "4th"];
+    return (
+      <div style={{ width: "100%", minHeight: "100vh", background: "linear-gradient(160deg, #0b1428, #16253d)", fontFamily: "'Segoe UI', sans-serif", color: "#fff", padding: 24, boxSizing: "border-box" }}>
+        <div style={{ maxWidth: 500, margin: "0 auto", textAlign: "center" }}>
+          <div style={{ fontSize: 64, marginBottom: 8 }}>{medals[r.position - 1] || "🏔️"}</div>
+          <h2 style={{ fontSize: 34, fontWeight: 900, margin: "0 0 4px" }}>{r.position === 1 ? "VICTORY!" : r.position === 2 ? "Great Race!" : r.position === 3 ? "Not Bad!" : "Keep Trying!"}</h2>
+          <p style={{ color: "#5a7a9a", margin: "0 0 24px" }}>{playerName} — {formatTime(r.time)}</p>
+          <div style={{ background: "rgba(255,255,255,0.04)", borderRadius: 14, padding: 16, marginBottom: 20, border: "1px solid rgba(255,255,255,0.06)", textAlign: "left" }}>
+            {r.standings.map((s, i) => (
+              <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 12px", borderRadius: 8, marginBottom: 4, background: s.isPlayer ? `${st.primary}15` : "transparent", border: s.isPlayer ? `1px solid ${st.primary}30` : "1px solid transparent" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span style={{ fontSize: 20, width: 30 }}>{medals[i] || `${i + 1}.`}</span>
+                  <span style={{ fontWeight: s.isPlayer ? 800 : 500, color: s.isPlayer ? st.primary : "#b0c4d8" }}>{s.name}</span>
+                </div>
+                <span style={{ fontFamily: "monospace", color: "#7094b8" }}>{formatTime(s.time)}</span>
+              </div>
+            ))}
+          </div>
+          <div style={{ background: "rgba(255,255,255,0.04)", borderRadius: 14, padding: 20, marginBottom: 24, border: "1px solid rgba(255,255,255,0.06)", textAlign: "left" }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "#7094b8", marginBottom: 12 }}>POINTS BREAKDOWN</div>
+            <PRow label={`Position (${medals[r.position - 1]})`} val={`+${r.positionBonus}`} color="#38bdf8" />
+            <PRow label={`Gates (${r.gates})`} val={`+${r.gateBonus}`} color="#22c55e" />
+            <PRow label="Tricks" val={`+${r.trickPoints}`} color="#a855f7" />
+            {r.crashPenalty > 0 && <PRow label="Crashes" val={`-${r.crashPenalty}`} color="#ef4444" />}
+            <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 10, marginTop: 10, display: "flex", justifyContent: "space-between" }}>
+              <span style={{ fontWeight: 800, fontSize: 16 }}>Total</span>
+              <span style={{ fontWeight: 900, fontSize: 24, color: r.totalEarned >= 0 ? "#fbbf24" : "#ef4444" }}>{r.totalEarned >= 0 ? "+" : ""}{r.totalEarned}</span>
+            </div>
+          </div>
+          <button onClick={() => setScreen("menu")} style={{ width: "100%", padding: "16px 0", borderRadius: 12, border: "none", background: "linear-gradient(135deg, #f97316, #fbbf24)", color: "#000", fontSize: 18, fontWeight: 800, cursor: "pointer" }}>BACK TO LODGE →</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ width: "100%", minHeight: "100vh", background: "#0a1525", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'Segoe UI', sans-serif", position: "relative" }}>
+      <div style={{ position: "relative", maxWidth: "100%", display: "inline-block" }}>
+        <canvas ref={canvasRef} width={GAME_W} height={GAME_H} style={{ borderRadius: 12, boxShadow: "0 0 50px rgba(0,0,0,0.5)", maxWidth: "100%", height: "auto", display: "block" }} />
+        {isCrashed && (
+          <div style={{
+            position: "absolute", top: 0, left: 0, right: 0, bottom: 0,
+            display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+            background: "rgba(0,0,0,0.45)", borderRadius: 12, gap: 12, pointerEvents: "auto",
+          }}>
+            <div style={{ fontSize: 44 }}>💥</div>
+            <div style={{ color: "#ef4444", fontSize: 28, fontWeight: 900, textShadow: "0 2px 8px rgba(0,0,0,0.5)" }}>CRASHED!</div>
+            <div style={{ color: "#fca5a5", fontSize: 14, marginBottom: 4 }}>-10 points</div>
+            <div style={{ display: "flex", gap: 12 }}>
+              <button onClick={startRace} style={{
+                padding: "12px 28px", borderRadius: 10, border: "none",
+                background: "linear-gradient(135deg, #f97316, #fbbf24)", color: "#000",
+                fontSize: 16, fontWeight: 800, cursor: "pointer",
+                boxShadow: "0 4px 16px rgba(249,115,22,0.4)",
+              }}>🔄 Restart Race</button>
+              <button onClick={() => {
+                setIsCrashed(false);
+                const g = gameRef.current;
+                if (g) {
+                  g.player.crashed = false;
+                  g.player.crashTimer = 0;
+                  g.player.speed = g.player.topSpeed * 0.5;
+                }
+              }} style={{
+                padding: "12px 28px", borderRadius: 10,
+                border: "2px solid rgba(255,255,255,0.25)", background: "rgba(255,255,255,0.1)",
+                color: "#fff", fontSize: 16, fontWeight: 700, cursor: "pointer",
+              }}>Keep Going →</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PRow({ label, val, color }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "4px 0" }}>
+      <span style={{ color: "#7094b8", fontSize: 14 }}>{label}</span>
+      <span style={{ fontWeight: 700, fontFamily: "monospace", fontSize: 15, color }}>{val}</span>
+    </div>
+  );
+}
