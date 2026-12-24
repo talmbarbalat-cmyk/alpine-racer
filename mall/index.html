@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grand Atrium Mall</title>
+<style>
+:root{--bg:#f5f4f0;--card:#fff;--ink:#1c2230;--mute:#667085;--line:#e4e2dc;--brand:#14324a;--gold:#f2b63c;--deal:#c2352b;--ok:#1d7a4f}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:7px 12px}
+.primary{background:var(--gold);border-color:var(--gold);color:#1c2230;font-weight:700}
+header{position:sticky;top:0;z-index:2;background:var(--brand);padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{margin:0;font-size:20px;color:#fff}
+header input{flex:1;min-width:180px;padding:9px 14px;border-radius:8px;border:0;background:#fff}
+main{max-width:1180px;margin:auto;padding:16px}
+.banner{background:linear-gradient(110deg,#14324a,#2c6a75);color:#fff;border-radius:14px;padding:22px 24px}
+.banner h2{margin:0 0 4px}.banner p{margin:0;opacity:.85}
+.row{display:flex;gap:8px;overflow-x:auto;padding:12px 0}
+.row button{white-space:nowrap}
+.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+.tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px;color:var(--mute)}
+.tools select{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.pic{position:relative;border:0;padding:0;border-radius:0;display:block;width:100%}
+.pic svg{display:block;width:100%;height:auto}
+.tag{position:absolute;top:8px;left:8px;background:var(--deal);color:#fff;font-weight:700;font-size:12px;border-radius:6px;padding:2px 7px}
+.best{position:absolute;top:8px;right:8px;background:var(--gold);color:#1c2230;font-weight:700;font-size:12px;border-radius:6px;padding:2px 7px}
+.body{padding:10px 12px 12px;display:flex;flex-direction:column;gap:4px;flex:1}
+.body h3{margin:0;font-size:15px}
+small{color:var(--mute)}
+.price{font-size:21px;font-weight:800}.was{color:var(--mute);text-decoration:line-through;font-size:13px;margin-left:6px}
+.save{color:var(--ok);font-size:13px;font-weight:600}
+.body .primary{margin-top:auto}
+dialog{border:0;border-radius:14px;padding:18px;width:min(560px,94vw);background:var(--card);color:var(--ink)}
+dialog::backdrop{background:rgba(10,15,25,.55)}
+dialog svg{width:100%;height:auto;border-radius:10px}
+table{width:100%;border-collapse:collapse;margin:8px 0}
+td{border-top:1px solid var(--line);padding:8px 4px}
+td:last-child{text-align:right}
+.close{float:right}
+footer{color:var(--mute);text-align:center;padding:24px;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🏬 Grand Atrium</h1>
+  <input id="q" type="search" placeholder="Search products, brands, stores" aria-label="Search">
+  <button id="cartBtn" class="primary">🛒 Cart (<span id="count">0</span>)</button>
+</header>
+<main>
+  <div class="banner"><h2>Quality first. Then the best price.</h2><p>Every item is compared across the mall's stores. Demo: stores, brands and prices are made up.</p></div>
+  <div class="row" id="cats"></div>
+  <div class="row" id="stores"></div>
+  <div class="tools">
+    <span id="n"></span>
+    <label>Sort <select id="sort"><option value="deal">Biggest discount</option><option value="rating">Top rated</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select></label>
+    <label><input type="checkbox" id="bestOnly"> Best quality only</label>
+  </div>
+  <div class="grid" id="grid"></div>
+</main>
+<footer>Demo shop. No real orders or payments.</footer>
+<dialog id="dlg"></dialog>
+<script>
+const STORES=["Northway","Voltcity","HearthHouse","Peak & Pine","Freshfield"];
+const CATS={Electronics:"#dbe8f6",Home:"#f3e6d3",Kitchen:"#f8dfd8",Fashion:"#ece0f2",Sports:"#dcefe0",Beauty:"#fbe0ea",Grocery:"#eef1d3",Toys:"#fdeec4"};
+// category, name, brand, art, rating, reviews, list price, what makes it good, [store index, price]...
+const P=[
+["Electronics","Wireless noise-cancelling headphones","Aurel","headphones",4.8,3120,329,"40 h battery, replaceable ear pads",[[1,249],[0,269]]],
+["Electronics","55\" 4K OLED TV","Lumora","tv",4.7,1880,1499,"Deep blacks, 120 Hz, 5-year panel cover",[[1,1099],[0,1179]]],
+["Electronics","14\" laptop, 16 GB / 1 TB","Kestrel","laptop",4.6,940,1299,"Aluminium body, upgradeable storage",[[1,1049],[0,1089]]],
+["Electronics","Mirrorless camera kit","Orin","camera",4.5,510,999,"Weather sealed, 26 MP",[[1,879]]],
+["Home","Cordless stick vacuum","Tamsin","vacuum",4.6,2210,449,"Swappable battery, washable filter",[[2,329],[0,359]]],
+["Home","Three-seat linen sofa","Oakhollow","sofa",4.7,430,1190,"Solid wood frame, removable covers",[[2,899]]],
+["Home","Brass table lamp","Vesper","lamp",4.3,690,120,"Dimmable, warm LED",[[2,79],[0,89]]],
+["Kitchen","Enamelled cast-iron pot 5.5 L","Fornello","pot",4.9,5400,260,"Lifetime warranty",[[2,179],[0,199],[4,205]]],
+["Kitchen","Espresso machine","Caldera","coffee",4.6,1340,699,"Steel boiler, repairable parts",[[2,549],[1,579]]],
+["Kitchen","Chef's knife 20 cm","Hagane","knife",4.8,2760,140,"High-carbon steel, full tang",[[2,99],[0,112]]],
+["Fashion","Waterproof shell jacket","Skarn","jacket",4.7,860,280,"Taped seams, free repairs",[[3,199],[0,229]]],
+["Fashion","Leather walking boots","Marlow","boot",4.6,1490,210,"Resoleable, full-grain leather",[[3,159],[0,169]]],
+["Fashion","Automatic wristwatch","Tiller","watch",4.4,320,420,"Sapphire crystal, 10 ATM",[[0,339]]],
+["Sports","Trail bicycle","Ridgeline","bike",4.7,270,1350,"Hydraulic brakes, lifetime frame cover",[[3,1090]]],
+["Sports","All-mountain skis","Skarn","skis",4.8,390,649,"Wood core, bindings included",[[3,479],[0,529]]],
+["Sports","Cushioned running shoes","Fleet","shoe",4.5,4100,160,"Recycled mesh upper",[[3,109],[0,119]]],
+["Beauty","Mineral sunscreen SPF 50","Solenne","bottle",4.6,2980,28,"Fragrance free",[[4,19],[0,22]]],
+["Beauty","Ionic hair dryer","Aurel","dryer",4.4,1720,180,"Quiet motor, 3 heat levels",[[0,129],[1,135]]],
+["Grocery","Extra-virgin olive oil 1 L","Casa Verde","bottle",4.8,3600,24,"Single estate, dated harvest",[[4,16],[0,18]]],
+["Grocery","Whole-bean coffee 1 kg","Caldera","bag",4.7,2450,32,"Roasted to order",[[4,23]]],
+["Toys","Wooden block set, 100 pieces","Pinwheel","blocks",4.9,1980,55,"Certified wood, water-based paint",[[0,39],[2,42]]],
+["Toys","Robot building kit","Cogsworth","robot",4.5,760,130,"No soldering, ages 8+",[[1,94],[0,99]]]
+].map(([cat,name,brand,art,rating,reviews,list,why,offers],id)=>{
+  offers.sort((a,b)=>a[1]-b[1]);
+  return {id,cat,name,brand,art,rating,reviews,list,why,offers,price:offers[0][1],store:offers[0][0],off:Math.round((1-offers[0][1]/list)*100),best:rating>=4.7};
+});
+
+// Product art: simple drawings on a 200x140 canvas. k = dark, a = accent.
+const k="#27364a",a="#e2953b";
+const R=(x,y,w,h,f=k,r=4)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${f}"/>`;
+const C=(x,y,r,f=k)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${f}"/>`;
+const F=(d,f=k)=>`<path d="${d}" fill="${f}"/>`;
+const L=(d,c=k,w=7)=>`<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+const ART={
+headphones:L("M62 88V70a38 38 0 0 1 76 0v18")+R(52,78,22,38,a,10)+R(126,78,22,38,a,10),
+tv:R(36,28,128,76)+R(42,34,116,64,"#5aa6c9",2)+F("M42 98l40-38 30 26 20-16 26 28z","#2f6f8f")+R(92,104,16,10)+R(70,114,60,6),
+laptop:R(55,32,90,66)+R(61,38,78,54,"#5aa6c9",2)+F("M38 102h124l-10 12H48z"),
+camera:R(46,48,108,68,k,8)+R(70,36,36,16)+C(100,82,28,"#cfd8e3")+C(100,82,18)+C(108,74,5,"#fff")+R(132,56,12,8,a),
+vacuum:L("M122 26L84 108")+R(98,48,24,40,a,8)+R(62,108,50,13)+L("M122 26h14"),
+sofa:R(48,50,104,42,a,10)+R(36,72,128,32,k,8)+R(32,62,20,44,a,8)+R(148,62,20,44,a,8)+R(48,104,8,14)+R(144,104,8,14),
+lamp:F("M76 30h48l16 40H60z",a)+R(97,70,6,44)+R(72,112,56,9),
+pot:R(56,62,88,52,a,14)+R(50,54,100,12)+C(100,48,7)+R(36,70,22,9)+R(142,70,22,9),
+coffee:R(58,28,84,30)+R(58,58,22,56)+R(58,108,84,12)+R(94,58,26,10,a)+R(96,86,30,22,"#fff")+L("M126 92q14 6 0 12","#fff",4),
+knife:F("M30 76q50-34 98-20v24z","#aab6c5")+R(126,56,46,24,a,8)+C(140,68,3)+C(158,68,3),
+jacket:F("M76 28l24 12 24-12 34 24-14 26-12-8v52H68V70l-12 8-14-26z",a)+L("M100 42v78",k,4),
+boot:F("M70 28h36v52l44 16q10 5 8 20H70z",a)+R(66,112,96,11)+L("M94 46h12M94 60h12M94 74h12",k,4),
+watch:R(86,16,28,108,a,8)+C(100,70,36)+C(100,70,29,"#fff")+L("M100 70V50M100 70l16 8",k,4),
+bike:L("M60 96l26-40h44l10 40M86 56l18 40H60M130 56l-26 40M78 48h16M130 56l-6-16h14",a,6)+L("M36 96a24 24 0 1 0 48 0a24 24 0 1 0-48 0M116 96a24 24 0 1 0 48 0a24 24 0 1 0-48 0"),
+skis:L("M70 122L112 26q6-10 12-6",a,11)+L("M130 122L88 26q-6-10-12-6",k,11),
+shoe:F("M36 104V68l30 6 20-18 30 30 40 10q14 4 12 16z",a)+R(34,104,136,13)+L("M82 72l12-10M94 82l12-10",k,4),
+bottle:R(78,48,44,76,a,12)+R(90,28,20,24)+R(86,20,28,12)+R(78,72,44,30,"#fff",0)+C(100,87,8),
+dryer:C(92,58,30,a)+R(110,42,48,32)+R(78,78,24,48,k,8)+C(92,58,12,"#fff"),
+bag:F("M66 40h68l10 84H56z",a)+R(66,26,68,16)+C(100,82,18,"#fff")+L("M100 68q-9 14 0 28",k,4),
+blocks:R(52,80,44,44,a)+R(102,80,44,44)+R(78,34,44,44,"#4f9d8a")+C(100,56,10,"#fff"),
+robot:R(70,30,60,42,k,10)+C(87,50,7,a)+C(113,50,7,a)+R(66,78,68,38,a,8)+R(48,82,14,30)+R(138,82,14,30)+R(78,116,14,12)+R(108,116,14,12)+L("M100 30V16")+C(100,14,6,a)
+};
+const pic=p=>`<svg viewBox="0 0 200 140" role="img" aria-label="${p.name}"><rect width="200" height="140" fill="${CATS[p.cat]}"/><ellipse cx="100" cy="126" rx="66" ry="6" fill="#000" opacity=".08"/>${ART[p.art]}</svg>`;
+
+const $=id=>document.getElementById(id);
+const money=n=>"$"+n.toLocaleString("en-US");
+let cat="All",store=-1,cart=[];
+try{cart=JSON.parse(localStorage.getItem("atrium-cart"))||[]}catch{}
+const save=()=>{try{localStorage.setItem("atrium-cart",JSON.stringify(cart))}catch{}$("count").textContent=cart.reduce((s,i)=>s+i.n,0)};
+
+function add(id,s){
+  const item=cart.find(i=>i.id===id&&i.s===s);
+  item?item.n++:cart.push({id,s,n:1});
+  save();
+}
+
+function chips(el,items,current,pick){
+  el.replaceChildren(...items.map(([value,label])=>{
+    const b=document.createElement("button");
+    b.textContent=label;b.className=value===current?"on":"";b.onclick=()=>{pick(value);render()};
+    return b;
+  }));
+}
+
+function render(){
+  chips($("cats"),["All",...Object.keys(CATS)].map(c=>[c,c]),cat,v=>cat=v);
+  chips($("stores"),[[-1,"All stores"],...STORES.map((s,i)=>[i,s])],store,v=>store=v);
+  const q=$("q").value.trim().toLowerCase();
+  // With a store picked, show that store's own price.
+  const list=P.flatMap(p=>{
+    if(store<0)return [p];
+    const o=p.offers.find(o=>o[0]===store);
+    return o?[{...p,price:o[1],store,off:Math.round((1-o[1]/p.list)*100)}]:[];
+  }).filter(p=>(cat==="All"||p.cat===cat)&&(!$("bestOnly").checked||p.best)&&
+    [p.name,p.brand,p.cat,STORES[p.store]].join(" ").toLowerCase().includes(q));
+  const by={deal:(x,y)=>y.off-x.off,rating:(x,y)=>y.rating-x.rating,low:(x,y)=>x.price-y.price,high:(x,y)=>y.price-x.price};
+  list.sort(by[$("sort").value]);
+  $("n").textContent=list.length+(list.length===1?" product":" products");
+  $("grid").innerHTML=list.map(p=>`<article class="card">
+    <button class="pic" data-open="${p.id}" aria-label="Details: ${p.name.replace(/"/g,"&quot;")}">${pic(p)}<span class="tag">-${p.off}%</span>${p.best?'<span class="best">★ Best quality</span>':""}</button>
+    <div class="body"><small>${p.brand} · ${STORES[p.store]}</small><h3>${p.name}</h3>
+    <small>★ ${p.rating} (${p.reviews.toLocaleString("en-US")})</small>
+    <div><span class="price">${money(p.price)}</span><span class="was">${money(p.list)}</span></div>
+    <div class="save">Save ${money(p.list-p.price)}${p.offers.length>1?` · ${p.offers.length} stores`:""}</div>
+    <button class="primary" data-add="${p.id}" data-store="${p.store}">Add to cart</button></div></article>`).join("")||"<p>Nothing matches. Try another search or category.</p>";
+}
+
+function showProduct(id){
+  const p=P[id];
+  $("dlg").innerHTML=`<button class="close" data-close>✕</button><h2>${p.name}</h2>${pic(p)}
+    <p><b>${p.brand}</b> · ★ ${p.rating} (${p.reviews.toLocaleString("en-US")} reviews)<br>${p.why}</p>
+    <b>Price comparison</b><table>${p.offers.map((o,i)=>`<tr><td>${STORES[o[0]]}${i?"":" ✅ lowest"}</td><td><b>${money(o[1])}</b></td><td><button data-add="${id}" data-store="${o[0]}">Add</button></td></tr>`).join("")}</table>`;
+  $("dlg").showModal();
+}
+
+function showCart(){
+  const total=cart.reduce((s,i)=>s+i.n*P[i.id].offers.find(o=>o[0]===i.s)[1],0);
+  const saved=cart.reduce((s,i)=>s+i.n*P[i.id].list,0)-total;
+  $("dlg").innerHTML=`<button class="close" data-close>✕</button><h2>Your cart</h2>`+(cart.length?`<table>${cart.map((i,x)=>`<tr><td>${P[i.id].name}<br><small>${STORES[i.s]}</small></td>
+    <td><button data-qty="${x}" data-d="-1" aria-label="Fewer">−</button> ${i.n} <button data-qty="${x}" data-d="1" aria-label="More">+</button></td>
+    <td>${money(i.n*P[i.id].offers.find(o=>o[0]===i.s)[1])}</td></tr>`).join("")}</table>
+    <h3>Total ${money(total)}</h3><p class="save">You save ${money(saved)}</p>`:"<p>Your cart is empty.</p>");
+  if(!$("dlg").open)$("dlg").showModal();
+}
+
+document.addEventListener("click",e=>{
+  const t=e.target.closest("button");
+  if(!t)return;
+  const d=t.dataset;
+  if(d.open)showProduct(+d.open);
+  else if(d.add){add(+d.add,+d.store);if($("dlg").contains(t))t.textContent="Added ✓"}
+  else if(d.qty){const i=cart[d.qty];i.n+=+d.d;if(i.n<1)cart.splice(d.qty,1);save();showCart()}
+  else if("close" in d)$("dlg").close();
+  else if(t.id==="cartBtn")showCart();
+});
+["q","sort","bestOnly"].forEach(id=>$(id).addEventListener("input",render));
+save();render();
+</script>
+</body>
+</html>
