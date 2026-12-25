@@ -10,8 +10,8 @@ const WEAPONS = {
 };
 const GUNS = ['rifle', 'shotgun', 'smg', 'sniper'];
 const NAMES = ['Nova', 'Biscuit', 'Juno', 'Pixel', 'Mango', 'Ziggy', 'Waffle', 'Comet', 'Pickle', 'Echo', 'Taco', 'Rook', 'Sunny', 'Gizmo', 'Fern', 'Bolt', 'Maple', 'Orbit', 'Noodle', 'Vex', 'Peaches', 'Dash', 'Cosmo'];
-const DIFF = [{ err: 0.085, react: 1.1, dmg: 0.5, build: 0.25 }, { err: 0.05, react: 0.7, dmg: 0.7, build: 0.6 }, { err: 0.025, react: 0.35, dmg: 0.9, build: 0.95 }];
-let difficulty = 1, actors = [], me = null, items = [], fx = [], running = false, elapsed = 0, spectate = null;
+const DIFF = [{ err: 0.13, react: 1.7, dmg: 0.3, build: 0.15 }, { err: 0.05, react: 0.7, dmg: 0.7, build: 0.6 }, { err: 0.025, react: 0.35, dmg: 0.9, build: 0.95 }];
+let difficulty = 0, aimed = null, actors = [], me = null, items = [], fx = [], running = false, elapsed = 0, spectate = null;
 
 // ---------- sound ----------
 let ac = null;
@@ -25,27 +25,14 @@ function beep(freq, dur, vol, type) {
 const loud = p => me ? clamp(1 - me.pos.distanceTo(p) / 80, 0, 1) * 0.12 : 0;
 
 // ---------- actors ----------
-function makeModel(color) {
-  const g = new THREE.Group();
-  const legs = [-0.2, 0.2].map(x => { const l = new THREE.Group(); box(0.28, 0.8, 0.3, 0x2b2f45, l).position.y = -0.4; l.position.set(x, 0.8, 0); g.add(l); return l; });
-  box(0.75, 0.7, 0.42, color, g).position.y = 1.15;
-  box(0.48, 0.45, 0.45, 0xf0c090, g).position.y = 1.72;
-  box(0.52, 0.16, 0.49, color, g).position.y = 1.98;
-  box(0.4, 0.1, 0.05, 0x222233, g).position.set(0, 1.75, 0.23);
-  for (const x of [-0.48, 0.48]) box(0.2, 0.65, 0.22, color, g).position.set(x, 1.15, 0);
-  const gun = box(0.14, 0.16, 0.9, 0x888888, g); gun.position.set(0.4, 1.05, 0.45);
-  const glider = new THREE.Group(); box(3, 0.1, 1.2, color, glider); glider.position.y = 3; g.add(glider);
-  scene.add(g);
-  return { g, legs, gun, glider };
-}
 function makeActor(name, bot, i) {
   const x = rand(-MAP + 15, MAP - 15), z = rand(-MAP + 15, MAP - 15);
   const a = {
-    name, bot, pos: new THREE.Vector3(x, bot ? rand(35, 60) : 55, z), vy: 0, yaw: rand(0, 7), pitch: 0, ground: false, drop: true,
-    hp: 100, shield: 0, alive: true, kills: 0, inv: ['pick'], sel: 0, ammo: {}, wood: bot ? 60 : 30, stone: 0, mat: 'wood',
+    name, bot, lastHit: -99, pos: new THREE.Vector3(x, bot ? rand(35, 60) : 55, z), vy: 0, yaw: rand(0, 7), pitch: 0, ground: false, drop: true,
+    hp: 100, shield: bot ? 0 : 50, alive: true, kills: 0, inv: bot ? ['pick'] : ['pick', 'rifle'], sel: bot ? 0 : 1, ammo: bot ? {} : { rifle: 30 }, wood: bot ? 60 : 150, stone: bot ? 0 : 50, mat: 'wood',
     potions: 0, cool: 0, reload: 0, heal: 0, walk: 0,
     ai: { think: rand(0, 0.3), goal: null, target: null, seen: 0, strafe: 1, buildCool: 0, stuck: 0 },
-    ...makeModel(bot ? new THREE.Color().setHSL(i / 23, 0.75, 0.55).getHex() : 0xffd83d),
+    ...characterModel(bot ? new THREE.Color().setHSL(i / 23, 0.6, 0.45).getHex() : 0xe8a820, i),
   };
   return a;
 }
@@ -57,6 +44,7 @@ function hurt(a, dmg, by) {
   if (!a.alive) return;
   const s = by ? Math.min(a.shield, dmg) : 0; // storm ignores shields
   a.shield -= s; a.hp -= dmg - s; a.heal = 0;
+  a.lastHit = elapsed;
   if (a === me && by) { $('hurt').style.opacity = 1; beep(120, 0.15, 0.15, 'sawtooth'); }
   if (by && a.bot) a.ai.target = by;
   if (a.hp <= 0) die(a, by);
@@ -79,16 +67,19 @@ function say(t, d) { $('msg').textContent = t; msgT = d || 1.5; }
 // ---------- items ----------
 function spawnItem(kind, x, y, z, n) {
   const m = new THREE.Group(), col = kind === 'potion' ? 0x35d0ff : WEAPONS[kind].col;
-  box(kind === 'potion' ? 0.4 : 0.25, kind === 'potion' ? 0.55 : 0.3, kind === 'potion' ? 0.4 : 1.1, col, m);
+  if (kind === 'potion') { const b = shadowed(new THREE.Mesh(G.ball, mat(0x35d0ff, { rough: 0.1, metal: 0.3 }))); b.scale.setScalar(0.3); m.add(b); box(0.16, 0.22, 0.16, 0xd8d8d8, m).position.y = 0.34; }
+  else { const gun = gunModel(kind); gun.scale.setScalar(1.4); gun.position.z = -0.3; m.add(gun); }
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.68, 20), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = -0.55; m.add(ring);
   m.position.set(x, y + 0.7, z); worldGroup.add(m);
   items.push({ kind, x, y, z, n: n === undefined ? (kind === 'potion' ? 1 : WEAPONS[kind].mag) : n, mesh: m });
 }
 function openChest(c, a) {
-  c.open = true; c.mesh.children[1].position.set(0, 1.1, -0.4); c.mesh.children[1].rotation.x = -1.1;
-  const y = 0, r = Math.random();
-  spawnItem(GUNS[r < 0.35 ? 0 : r < 0.6 ? 1 : r < 0.85 ? 2 : 3], c.x + 1.1, y, c.z);
-  spawnItem('potion', c.x - 1.1, y, c.z);
-  a.wood += 30; beep(900, 0.3, loud(a.pos), 'sine');
+  c.open = true; c.lid.rotation.x = -1.9;
+  const r = Math.random();
+  spawnItem(GUNS[r < 0.35 ? 0 : r < 0.6 ? 1 : r < 0.85 ? 2 : 3], c.x + 1.1, 0, c.z);
+  spawnItem('potion', c.x - 1.1, 0, c.z);
+  a.wood += 30; a.stone += 10; beep(900, 0.3, loud(a.pos), 'sine');
 }
 function pickup(a, it) {
   if (it.kind === 'potion') a.potions += it.n;
@@ -134,7 +125,7 @@ function fire(a, origin, dir) {
       if (a === me) { say(head && w.mag ? '✱ HEADSHOT' : '✱', 0.35); beep(1200, 0.05, 0.08, 'sine'); }
     } else if (world.s && best < w.range) {
       const s = world.s;
-      if (!w.mag && s.yields) { a[s.yields] = Math.min(500, a[s.yields] + 14); if (a === me) say('+14 ' + s.yields, 0.6); }
+      if (!w.mag && s.yields) { a[s.yields] = Math.min(500, a[s.yields] + (a.bot ? 14 : 30)); if (a === me) say('+' + (a.bot ? 14 : 30) + ' ' + s.yields, 0.6); }
       damageSolid(s, w.mag ? w.dmg : 55);
     }
   }
@@ -165,6 +156,28 @@ function build(a, type) {
   return false;
 }
 function usePotion(a) { if (a.potions > 0 && a.heal <= 0 && (a.hp < 100 || a.shield < 100)) { a.heal = 2.5; if (a === me) say('Drinking…', 2.5); } }
+
+// ---------- player helpers: aim assist, auto loot, auto heal ----------
+function aimAssist() {
+  if (!me.alive || me.drop || !weapon(me).mag) return null;
+  const o = camera.position, fwd = camera.getWorldDirection(new THREE.Vector3());
+  let best = null, ba = isTouch ? 0.11 : 0.06;
+  for (const b of actors) {
+    if (b === me || !b.alive || b.drop) continue;
+    const to = new THREE.Vector3(b.pos.x, b.pos.y + 1.25, b.pos.z).sub(o), d = to.length();
+    if (d > Math.min(80, weapon(me).range)) continue;
+    const ang = fwd.angleTo(to);
+    if (ang < ba + 0.6 / d && canSee(me, b)) { best = to.normalize(); ba = ang; }
+  }
+  return best;
+}
+function assist(dt) {
+  for (const c of chests) if (!c.open && me.pos.y < 2 && Math.hypot(c.x - me.pos.x, c.z - me.pos.z) < 2.6) openChest(c, me);
+  if (elapsed - me.lastHit > 5 && !inStorm(me.pos)) {
+    me.hp = Math.min(100, me.hp + 8 * dt);
+    if (me.shield < 60 && me.potions) usePotion(me);
+  }
+}
 
 // ---------- AI ----------
 function canSee(a, b) {
@@ -322,9 +335,7 @@ button('bWall', '🧱', 'WALL', R(20, 214), () => build(me, 'wall'));
 button('bRamp', '📐', 'RAMP', R(88, 180), () => build(me, 'ramp'));
 button('bFloor', '⬜', 'FLOOR', R(156, 148), () => build(me, 'floor'));
 button('bMat', '🪵', 'MATERIAL', R(180, 76), swapMat);
-button('bOpen', '🎁', 'OPEN', R(110, 250), interact);
 button('bHeal', '🧪', 'HEAL', L(12, 170), () => usePotion(me));
-button('bReload', '🔄', 'RELOAD', L(80, 170), () => startReload(me));
 
 // ---------- HUD ----------
 const mapG = $('map').getContext('2d');
@@ -363,6 +374,29 @@ function hud() {
   drawMap();
 }
 
+// ---------- animation ----------
+function animate(a, speed) {
+  a.g.position.copy(a.pos); a.g.rotation.y = a.yaw;
+  const id = a.inv[a.sel], sw = Math.sin(a.walk), air = !a.ground;
+  if (a.held !== id) { a.held = id; a.hand.clear(); a.hand.add(gunModel(id)); }
+  for (let i = 0; i < 2; i++) {
+    const s = i ? -sw : sw;
+    a.legs[i].rotation.x = air ? (i ? 0.25 : -0.6) : s * 0.75;
+    a.knees[i].rotation.x = air ? 0.9 : a.walk ? Math.max(0, -Math.cos(a.walk) * (i ? -1 : 1)) * 1.1 : 0;
+  }
+  if (a.drop) { a.arms[0].rotation.set(0, 0, -2.6); a.arms[1].rotation.set(0, 0, 2.6); }
+  else if (id === 'pick') {
+    const chop = a.cool > 0 ? -2.4 + (1 - a.cool / WEAPONS.pick.rate) * 2 : -0.3 - sw * 0.4;
+    a.arms[0].rotation.set(sw * 0.6, 0, -0.08); a.arms[1].rotation.set(chop, 0, 0.08);
+    a.hand.position.set(0.39, 1.5 - Math.cos(chop) * 0.6, -Math.sin(chop) * 0.6); a.hand.rotation.x = chop + 0.9;
+  } else { // both hands on the gun
+    const kick = a.cool > 0 ? Math.min(a.cool, 0.1) : 0;
+    a.arms[0].rotation.set(-1.25 - a.pitch * 0.6, 0, 0.85); a.arms[1].rotation.set(-0.8 - a.pitch * 0.6, 0, -0.15);
+    a.hand.position.set(0.22, 1.24 + Math.abs(sw) * 0.02, 0.34 - kick); a.hand.rotation.x = -a.pitch;
+  }
+  a.hand.visible = !a.drop; a.glider.visible = a.drop;
+}
+
 // ---------- game loop ----------
 function update(dt) {
   elapsed += dt;
@@ -378,21 +412,23 @@ function update(dt) {
       const f = clamp((keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) - touch.y, -1, 1), s = clamp((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + touch.x, -1, 1);
       const sy = Math.sin(a.yaw), cy = Math.cos(a.yaw), n = Math.max(1, Math.hypot(f, s));
       vx = (sy * f - cy * s) / n * 6.8; vz = (cy * f + sy * s) / n * 6.8;
-      if ((mouseDown || touch.fire || keys.KeyK) && !bigMap) {
-        // shoot along the camera so the crosshair is where bullets go
-        fire(a, camera.position.clone(), camera.getWorldDirection(new THREE.Vector3()));
+      aimed = aimAssist();
+      // touch screens fire by themselves once the crosshair is on a rival
+      if ((mouseDown || touch.fire || keys.KeyK || (isTouch && aimed)) && !bigMap) {
+        fire(a, camera.position.clone(), aimed || camera.getWorldDirection(new THREE.Vector3()));
       }
+      assist(dt);
     }
     if (a.drop) { a.vy = Math.max(a.vy, -11); vx *= 2; vz *= 2; }
     if (a.heal > 0) { vx *= 0.5; vz *= 0.5; }
     moveBody(a, vx * dt, vz * dt, dt, 24);
+    // hop over low obstacles automatically
+    if (!a.bot && a.blocked && a.ground && Math.hypot(vx, vz) > 2 && a.blocked.y1 - a.pos.y < 1.6) a.vy = 9;
     if (a.drop && a.ground) a.drop = false;
     if (inStorm(a.pos)) { a.stormT = (a.stormT || 0) + dt; if (a.stormT >= 1) { a.stormT = 0; hurt(a, storm.dmg); if (!a.alive) continue; } }
     for (let i = items.length - 1; i >= 0; i--) { const it = items[i]; if (Math.hypot(it.x - a.pos.x, it.z - a.pos.z) < 1.4 && Math.abs(it.y - a.pos.y) < 1.5) pickup(a, it); }
     if (Math.hypot(vx, vz) > 0.5 && a.ground) a.walk += dt * 11; else a.walk = 0;
-    a.g.position.copy(a.pos); a.g.rotation.y = a.yaw;
-    a.legs[0].rotation.x = Math.sin(a.walk) * 0.7; a.legs[1].rotation.x = -a.legs[0].rotation.x;
-    a.gun.material = mat(weapon(a).col); a.glider.visible = a.drop;
+    animate(a, Math.hypot(vx, vz));
   }
   for (const it of items) { it.mesh.rotation.y += dt * 2; }
   for (let i = fx.length - 1; i >= 0; i--) if ((fx[i].t -= dt) <= 0) { scene.remove(fx[i].l); fx[i].l.geometry.dispose(); fx[i].l.material.dispose(); fx.splice(i, 1); }
@@ -408,13 +444,15 @@ function updateCamera() {
   const hit = rayWorld(head, back, len);
   camera.position.copy(head).addScaledVector(back, Math.max(0.3, hit.t - 0.25));
   camera.lookAt(camera.position.clone().add(d));
+  sky.position.copy(camera.position); followSun(v.pos);
   stormMesh.material.opacity = inStorm(camera.position) ? 0.45 : 0.72;
 }
 function step(dt) {
   update(dt); updateCamera();
+  $('cross').style.color = aimed ? '#ff4030' : '#fff';
   msgT -= dt; if (msgT <= 0) {
     const chestNear = me.alive && chests.some(c => !c.open && Math.hypot(c.x - me.pos.x, c.z - me.pos.z) < 3);
-    $('msg').textContent = me.drop && me.alive ? 'Gliding in: steer to a town' : me.alive && inStorm(me.pos) ? 'You\'re in the spread! Get to the circle' : chestNear ? 'Open the chest (E / 🎁)' : '';
+    $('msg').textContent = me.drop && me.alive ? 'Gliding in: steer to a town' : me.alive && inStorm(me.pos) ? 'You\'re in the spread! Get to the circle' : chestNear ? 'Walk up to the chest' : '';
   }
   $('goo').style.opacity = me.alive && inStorm(me.pos) ? 1 : 0;
   $('hurt').style.opacity = Math.max(0, $('hurt').style.opacity - dt * 2);
@@ -461,6 +499,6 @@ function start() {
 }
 $('play').addEventListener('click', start);
 for (const b of $('diff').children) b.addEventListener('click', () => { difficulty = +b.dataset.d; for (const c of $('diff').children) c.classList.toggle('on', c === b); });
-genWorld(); resetStorm(); camera.position.set(0, 60, 120); camera.lookAt(0, 0, 0); updateStorm(0);
+genWorld(); resetStorm(); camera.position.set(38, 16, 42); camera.lookAt(0, 3, 0); followSun(camera.position); sky.position.copy(camera.position); updateStorm(0);
 requestAnimationFrame(frame);
-window.__game = { start, step, hud, state: () => ({ me, actors, items, pieces, storm, elapsed }), build: t => build(me, t) };
+window.__game = { draws: () => renderer.info.render.calls, start, step, hud, state: () => ({ me, actors, items, pieces, storm, elapsed }), build: t => build(me, t) };
