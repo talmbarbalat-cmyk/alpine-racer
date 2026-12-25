@@ -1,4 +1,4 @@
-// Actors, combat, AI bots, controls, HUD.
+// Actors, combat, bots, controls, HUD.
 'use strict';
 const $ = id => document.getElementById(id);
 const WEAPONS = {
@@ -10,7 +10,7 @@ const WEAPONS = {
 };
 const GUNS = ['rifle', 'shotgun', 'smg', 'sniper'];
 const NAMES = ['Nova', 'Biscuit', 'Juno', 'Pixel', 'Mango', 'Ziggy', 'Waffle', 'Comet', 'Pickle', 'Echo', 'Taco', 'Rook', 'Sunny', 'Gizmo', 'Fern', 'Bolt', 'Maple', 'Orbit', 'Noodle', 'Vex', 'Peaches', 'Dash', 'Cosmo'];
-const DIFF = [{ err: 0.13, react: 1.7, dmg: 0.3, build: 0.15 }, { err: 0.05, react: 0.7, dmg: 0.7, build: 0.6 }, { err: 0.025, react: 0.35, dmg: 0.9, build: 0.95 }];
+const DIFF = [{ err: 0.17, react: 2, dmg: 0.3, build: 0.05 }, { err: 0.11, react: 1.3, dmg: 0.45, build: 0.15 }, { err: 0.06, react: 0.8, dmg: 0.65, build: 0.35 }];
 let difficulty = 0, aimed = null, actors = [], me = null, items = [], fx = [], running = false, elapsed = 0, spectate = null;
 
 // ---------- sound ----------
@@ -199,7 +199,7 @@ function assist(dt) {
   }
 }
 
-// ---------- AI ----------
+// ---------- bots ----------
 function canSee(a, b) {
   const o = eye(a), d = eye(b).sub(o), len = d.length(); d.normalize();
   return rayWorld(o, d, len).t >= len - 0.6;
@@ -215,7 +215,7 @@ function think(a) {
   }
   if (best !== ai.target) ai.seen = 0;
   ai.target = best;
-  ai.strafe = Math.random() < 0.5 ? -1 : 1;
+  ai.strafe = Math.random() < 0.5 ? 0 : Math.random() < 0.5 ? -1 : 1; // often just stands there
   if (!best && a.potions && (a.hp < 75 || a.shield < 50)) usePotion(a);
   // where to go
   const outside = Math.hypot(a.pos.x - storm.x, a.pos.z - storm.z) > storm.r * 0.85;
@@ -235,6 +235,11 @@ function botUpdate(a, dt) {
   if ((ai.think -= dt) <= 0) { ai.think = rand(0.3, 0.5); think(a); }
   ai.buildCool -= dt;
   let mx = 0, mz = 0;
+  // bot habits: now and then stop dead and look around
+  if (!ai.target && !inStorm(a.pos)) {
+    if (ai.idle > 0) { ai.idle -= dt; a.yaw += ai.turn * dt; return [0, 0]; }
+    if (Math.random() < dt * 0.12) { ai.idle = rand(0.6, 2); ai.turn = rand(-2, 2); }
+  }
   const t = ai.target && ai.target.alive ? ai.target : null, g = ai.goal;
   if (t) {
     const dx = t.pos.x - a.pos.x, dz = t.pos.z - a.pos.z, d = Math.hypot(dx, dz) || 1;
@@ -246,7 +251,8 @@ function botUpdate(a, dt) {
     const armed = a.sel > 0, push = !armed || d > 25 ? 1 : d < 7 ? -0.6 : 0;
     mx = dx / d * push + dz / d * ai.strafe * 0.8; mz = dz / d * push - dx / d * ai.strafe * 0.8;
     ai.seen += dt;
-    if (ai.seen > D.react && a.heal <= 0) {
+    // short bursts with a breather in between
+    if (ai.seen > D.react && (ai.seen - D.react) % 2.4 < 1 && a.heal <= 0) {
       const o = eye(a), aim = eye(t).sub(new THREE.Vector3(0, 0.45, 0)).sub(o).normalize();
       aim.add(new THREE.Vector3(rand(-1, 1), rand(-1, 1) * 0.6, rand(-1, 1)).multiplyScalar(D.err)).normalize();
       if (o.distanceTo(t.pos) < weapon(a).range) fire(a, o, aim);
@@ -575,7 +581,7 @@ function start() {
   items = []; fx = []; feedLines = []; elapsed = 0; spectate = null; counted = false; slotKey = ''; $('feed').textContent = '';
   me = makeActor('You', false, 0);
   me.pos.set(20, 55, -45); me.yaw = -0.4; me.pitch = -0.35;
-  actors = [me, ...NAMES.map((n, i) => makeActor(n, true, i))];
+  actors = [me, ...NAMES.map((n, i) => makeActor('Bot ' + n, true, i))];
   for (let i = 0; i < 30; i++) { const x = rand(-MAP, MAP), z = rand(-MAP, MAP); if (![...near(x, z, 2)].length) spawnItem(GUNS[i % 3], x, 0, z); }
   running = true; setBuild(false);
   $('hud').classList.toggle('touch', isTouch);
