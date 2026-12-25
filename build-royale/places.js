@@ -107,26 +107,61 @@ const BUILDERS = [
   },
 ];
 
+// meadow with darker, lighter and dry patches so it never looks like one flat sheet
+let meadowGeo = null;
+const meadowMat = new THREE.MeshStandardMaterial({ map: TEX.grass, normalMap: NORMALS.grass, vertexColors: true, roughness: 0.92, envMapIntensity: 0.5 });
+function meadow() {
+  if (!meadowGeo) {
+    const size = MAP * 2 + 10; meadowGeo = new THREE.PlaneGeometry(size, size, 150, 150).rotateX(-Math.PI / 2);
+    const p = meadowGeo.attributes.position, col = new Float32Array(p.count * 3), a = lin(0xc4d8a8), b = lin(0xffffff), dry = lin(0xffdf8a), c = new THREE.Color();
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i) + MAP, z = p.getZ(i) + MAP;
+      c.copy(a).lerp(b, clamp01((fbm(x / 38, z / 38, 999) - 0.3) * 2.4)).lerp(dry, clamp01((fbm(x / 70 + 31, z / 70, 999) - 0.52) * 3.5));
+      col.set([c.r, c.g, c.b], i * 3);
+    }
+    meadowGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  }
+  const m = new THREE.Mesh(meadowGeo, meadowMat); m.receiveShadow = true; worldGroup.add(m);
+}
+const patchCache = {};
+function patchGround(p) {
+  if (!patchCache[p.name]) {
+    const geo = new THREE.RingGeometry(0.01, 1, 72, 8), pos = geo.attributes.position, col = [], uv = geo.attributes.uv, base = lin(p.ground);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), r = Math.hypot(x, y), ang = Math.atan2(y, x) / 6.2832 + 0.5;
+      const wobble = 1 + (fbm(ang * 16, p.x * 0.1, 16) - 0.5) * 0.45 * r, R = p.r * 1.08 * wobble;
+      pos.setXYZ(i, x * R, y * R, 0); uv.setXY(i, x * R / p.r, y * R / p.r);
+      const shade = 0.82 + fbm(x * 7 + p.x, y * 7 + 50, 999) * 0.36;
+      col.push(base.r * shade, base.g * shade, base.b * shade, clamp01((1 - r) * 5));
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+    patchCache[p.name] = [geo, new THREE.MeshStandardMaterial({ map: TEX.dirt, normalMap: NORMALS.dirt, vertexColors: true, transparent: true, depthWrite: false, roughness: 0.9, envMapIntensity: 0.5 })];
+  }
+  const m = new THREE.Mesh(...patchCache[p.name]); m.rotation.x = -Math.PI / 2; m.position.set(p.x, 0.04, p.z); m.receiveShadow = true; m.renderOrder = -1; worldGroup.add(m);
+}
+
 function genWorld() {
   if (worldGroup) scene.remove(worldGroup);
   worldGroup = new THREE.Group(); scene.add(worldGroup);
   grid = new Map(); solids = new Set(); pieces.clear(); chests = []; scenery = [];
   grassAt = '';
-  ground(MAP * 2 + 10, MAP * 2 + 10, 0, 0, 0, 0xffffff, 'grass').material = mat(0xffffff, { tex: 'grass' });
+  meadow();
   ground(MAP * 2 + 40, MAP * 2 + 40, 0, -0.35, 0, 0xe8d29a, 'dirt');
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(3200, 3200), new THREE.MeshStandardMaterial({ color: lin(0x2b86b8), roughness: 0.08, metalness: 0.5, normalMap: TEX.waves }));
   sea.rotation.x = -Math.PI / 2; sea.position.y = -0.8; worldGroup.add(sea);
   PLACES.slice(1).forEach((p, i) => { const m = ground(6, Math.hypot(p.x, p.z), p.x / 2, 0.015 + i * 0.002, p.z / 2, 0xb99a68, 'dirt'); m.rotation.z = Math.atan2(p.x, p.z); });
   PLACES.forEach((p, i) => {
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(p.r, 48), mat(p.ground, { tex: 'dirt' })); disc.rotation.x = -Math.PI / 2; disc.position.set(p.x, 0.04, p.z); disc.receiveShadow = true; worldGroup.add(disc);
+    patchGround(p);
     const d = decorator(); BUILDERS[i](p, d); d.done();
     for (let k = 0, made = 0; k < 40 && made < 5; k++) { const x = p.x + rand(-p.r, p.r) * 0.8, z = p.z + rand(-p.r, p.r) * 0.8; if (![...near(x, z, 1)].some(s => x > s.x0 - 1 && x < s.x1 + 1 && z > s.z0 - 1 && z < s.z1 + 1)) { chest(x, z); made++; } }
   });
   const free = (x, z) => ![...near(x, z, 3)].length && !inPlace(x, z, 4) && !onRoad(x, z);
+  const shade = new THREE.InstancedMesh(blobGeo, blobMat, 850), m4 = new THREE.Matrix4(); shade.count = 0; shade.frustumCulled = false; worldGroup.add(shade);
   for (let i = 0; i < 850; i++) {
     const x = rand(-MAP, MAP), z = rand(-MAP, MAP); if (!free(x, z)) continue;
     const g = treeModel(); g.position.set(x, 0, z); worldGroup.add(g); scenery.push(g);
-    addSolid({ x0: x - 0.4, x1: x + 0.4, y0: 0, y1: 6, z0: z - 0.4, z1: z + 0.4, hp: 200, yields: 'wood', mesh: g });
+    const slot = shade.count++; shade.setMatrixAt(slot, m4.makeScale(5.5, 1, 5.5).setPosition(x, 0.07, z));
+    addSolid({ x0: x - 0.4, x1: x + 0.4, y0: 0, y1: 6, z0: z - 0.4, z1: z + 0.4, hp: 200, yields: 'wood', mesh: g, gone: () => { shade.setMatrixAt(slot, m4.makeScale(0, 0, 0)); shade.instanceMatrix.needsUpdate = true; } });
   }
   for (let i = 0; i < 260; i++) {
     const x = rand(-MAP, MAP), z = rand(-MAP, MAP), r = rand(1, 2.2); if (!free(x, z)) continue;

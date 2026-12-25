@@ -1,5 +1,6 @@
 // Graphics: textures, materials, sky, trees, rocks, characters, weapons.
 'use strict';
+const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
 const lin = hex => new THREE.Color(hex).convertSRGBToLinear();
 const rnd = (a, b) => a + Math.random() * (b - a);
 
@@ -253,6 +254,9 @@ charMat.onBeforeCompile = shader => {
     #include <tonemapping_fragment>`);
 };
 const bodyCache = {};
+const blobTex = canvasTex(64, (g, s) => { const q = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2); q.addColorStop(0, 'rgba(0,0,0,.6)'); q.addColorStop(0.55, 'rgba(0,0,0,.3)'); q.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = q; g.fillRect(0, 0, s, s); });
+const blobMat = new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+const blobGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 function characterModel(color, i) {
   const skin = SKINS[i % SKINS.length], lip = shade(skin, 0.72), hair = HAIR[(i * 5 + 1) % HAIR.length], pants = [0x2f3d57, 0x46523a, 0x2c2c32, 0x6a543c][i % 4];
   const shirt = color, dark = shade(color, 0.55), vest = [0x33382f, 0x3b3430, 0x2b313a][i % 3], boot = 0x35271b, woman = i % 2 === 1;
@@ -319,19 +323,32 @@ function characterModel(color, i) {
   glider.add(mesh([-2, -1, 0, 1, 2].map(k => [G.box, k % 2 ? 0xffffff : color, at(k * 0.62, -k * k * 0.09, 0, 0.66, 0.07, 1.3, 0, 0, -k * 0.16)]).concat([[G.cyl, 0x333333, at(-0.5, -0.5, 0, 0.02, 1.1, 0.02, 0, 0, -0.5)], [G.cyl, 0x333333, at(0.5, -0.5, 0, 0.02, 1.1, 0.02, 0, 0, 0.5)]])));
   glider.position.y = 3.2; g.add(glider);
   g.rotation.order = 'YXZ'; scene.add(g);
+  const blob = new THREE.Mesh(blobGeo, blobMat); blob.scale.set(1.5, 1, 1.5); blob.position.y = 0.09; g.add(blob); g.userData.blob = blob;
   return { g, legs, knees, arms, hand, glider };
 }
 
 // ---------- sky ----------
+// smooth noise that wraps left to right, for clouds and ground patches
+function noise2(x, y, wrap) {
+  const h = (i, j) => { const n = Math.sin(((i % wrap) + wrap) % wrap * 127.1 + j * 311.7) * 43758.5453; return n - Math.floor(n); };
+  const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v;
+}
+function fbm(x, y, wrap) { let s = 0, a = 0.5; for (let o = 0; o < 5; o++) { s += a * noise2(x, y, wrap); x *= 2; y *= 2; wrap *= 2; a *= 0.5; } return s; }
 function makeSky() {
   const tex = canvasTex(1024, (g, s) => {
-    const gr = g.createLinearGradient(0, 0, 0, s / 2); gr.addColorStop(0, '#2f6fd0'); gr.addColorStop(0.65, '#7db8f0'); gr.addColorStop(1, '#d9ecf8');
+    const gr = g.createLinearGradient(0, 0, 0, s / 2); gr.addColorStop(0, '#1f5cbf'); gr.addColorStop(0.55, '#5fa0e8'); gr.addColorStop(0.9, '#b4d8f4'); gr.addColorStop(1, '#dbe9f4');
     g.fillStyle = gr; g.fillRect(0, 0, s, s);
-    g.fillStyle = '#d9ecf8'; g.fillRect(0, s / 2, s, s / 2);
-    for (let c = 0; c < 34; c++) {
-      const cx = rnd(60, s - 60), cy = rnd(s * 0.14, s * 0.43), w = rnd(30, 90);
-      for (let k = 0; k < 26; k++) { const x = cx + rnd(-w, w), y = cy + rnd(-9, 7), r = rnd(8, 24); const q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, 'rgba(255,255,255,.55)'); q.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = q; g.fillRect(x - r, y - r, r * 2, r * 2); }
+    const sun = g.createRadialGradient(421, 194, 0, 421, 194, 130); sun.addColorStop(0, '#ffffff'); sun.addColorStop(0.09, '#fffdf0'); sun.addColorStop(0.13, 'rgba(255,240,200,.55)'); sun.addColorStop(1, 'rgba(255,240,200,0)');
+    g.fillStyle = sun; g.fillRect(291, 64, 260, 260);
+    const img = g.getImageData(0, 0, s, s / 2), d = img.data;
+    for (let y = 40; y < s / 2; y++) for (let x = 0; x < s; x++) {
+      const n = fbm(x / s * 9, y / 46, 9), c = clamp01((n - 0.48) * 4.2) * clamp01((y - 40) / 90) * clamp01((s / 2 - y) / 40);
+      if (!c) continue;
+      const lit = clamp01((n - fbm(x / s * 9, (y - 9) / 46, 9)) * 5 + 0.5), k = (y * s + x) * 4; // bright tops, grey bellies
+      d[k] += (188 + 67 * lit - d[k]) * c; d[k + 1] += (200 + 55 * lit - d[k + 1]) * c; d[k + 2] += (218 + 36 * lit - d[k + 2]) * c;
     }
+    g.putImageData(img, 0, 0);
   });
   tex.wrapT = THREE.ClampToEdgeWrapping;
   return new THREE.Mesh(new THREE.SphereGeometry(950, 32, 16), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));

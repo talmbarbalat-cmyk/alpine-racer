@@ -470,6 +470,7 @@ function animate(a, dt) {
   const far = camera.position.distanceTo(a.pos);
   a.g.visible = !a.riding && (a === me || far < (a.drop ? 220 : 130));
   if (!a.g.visible) return;
+  a.g.userData.blob.visible = a.ground && !a.drop;
   const detail = far < 45;
   if (a.detail !== detail) { a.detail = detail; a.g.traverse(o => o.castShadow !== undefined && o.isMesh && (o.castShadow = detail)); }
   const id = a.inv[a.sel], sw = Math.sin(a.walk), air = !a.ground && !a.drop, sliding = a.slide > 0;
@@ -591,7 +592,7 @@ function updateCamera() {
   camera.rotateX(recoil); recoil *= 0.82;
   for (const s of solids) if (s.yields === 'wood') s.mesh.userData.foliage.visible = Math.hypot((s.x0 + s.x1) / 2 - camera.position.x, (s.z0 + s.z1) / 2 - camera.position.z) > 3.8 * s.mesh.scale.x || camera.position.y > 9;
   sky.position.copy(camera.position); followSun(v.pos);
-  stormMesh.material.opacity = inStorm(camera.position) ? 0.45 : 0.72;
+  stormMesh.material.opacity = inStorm(camera.position) ? 0.55 : 0.92;
 }
 function step(dt) {
   update(dt); if (!running) return; updateCamera(); updateScenery(dt); cull(dt);
@@ -609,7 +610,7 @@ function frame(now) {
   const ms = now - last, dt = Math.min(0.05, ms / 1000); last = now;
   if (running && ms < 250) autoQuality(ms);
   if (running) { step(dt); if (running && (hudT -= dt) <= 0) { hudT = 0.1; hud(); } } else if (typeof lobbyFrame === 'function') lobbyFrame(dt);
-  renderer.render(scene, camera);
+  post.render();
 }
 
 // ---------- match start and end ----------
@@ -678,5 +679,6 @@ function start(go) {
   $('hud').classList.toggle('touch', isTouch);
   try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch (e) {}
 }
+genWorld(); // the island behind the menu
 requestAnimationFrame(frame);
 window.__game = { draws: () => renderer.info.render.calls, start, step, hud, state: () => ({ me, actors, items, pieces, storm, elapsed }), build: t => build(me, t) };

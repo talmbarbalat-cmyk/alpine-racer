@@ -44,6 +44,7 @@ function near(x, z, r) {
   return out;
 }
 function removeSolid(s) {
+  if (s.gone) s.gone();
   if (!solids.delete(s)) return;
   for (const k of cellsOf(s)) grid.get(k).delete(s);
   if (s.mesh) worldGroup.remove(s.mesh);
@@ -274,8 +275,14 @@ function swirlTexture() {
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(20, 2); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4;
   return t;
 }
+function fadeUp(geo) {
+  const p = geo.attributes.position, col = [];
+  for (let i = 0; i < p.count; i++) col.push(1, 1, 1, Math.pow(Math.max(0, 0.5 - p.getY(i) / 150), 2.2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  return geo;
+}
 const stormTex = swirlTexture();
-const stormMesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 150, 96, 1, true), new THREE.MeshBasicMaterial({ map: stormTex, side: THREE.DoubleSide, transparent: true, opacity: 0.72, depthWrite: false, fog: false, toneMapped: false }));
+const stormMesh = new THREE.Mesh(fadeUp(new THREE.CylinderGeometry(1, 1, 150, 96, 10, true)), new THREE.MeshBasicMaterial({ map: stormTex, vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.72, depthWrite: false, fog: false, toneMapped: false }));
 stormMesh.position.y = 72; scene.add(stormMesh);
 
 // [seconds waiting, seconds shrinking, next radius, damage per second]
