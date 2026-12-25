@@ -248,9 +248,9 @@ const stormMesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 90, 64, 1, tru
 stormMesh.position.y = 44; scene.add(stormMesh);
 
 // [seconds waiting, seconds shrinking, next radius, damage per second]
-const PHASES = [[50, 40, 110, 1], [30, 35, 65, 2], [25, 30, 35, 4], [20, 25, 15, 6], [15, 25, 0, 10]];
+const PHASES = [[20, 40, 100, 1], [30, 35, 65, 2], [25, 30, 35, 4], [20, 25, 15, 6], [15, 25, 0, 10]];
 let storm;
-function resetStorm() { storm = { x: 0, z: 0, r: 215, phase: -1, t: 0, dmg: 1 }; nextPhase(); }
+function resetStorm() { storm = { x: 0, z: 0, r: 155, phase: -1, t: 0, dmg: 1 }; nextPhase(); }
 function nextPhase() {
   const s = storm; s.phase++; s.t = 0;
   const p = PHASES[s.phase]; if (!p) return;
