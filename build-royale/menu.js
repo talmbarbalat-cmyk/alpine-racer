@@ -54,7 +54,7 @@ function emotePose(m, t, baseY) {
 
 // ---------- menu screens ----------
 let tab = 'play', banner = '';
-const TABS = [['play', 'PLAY'], ['party', 'PARTY'], ['friends', 'FRIENDS'], ['locker', 'LOCKER'], ['quests', 'QUESTS'], ['settings', 'SETTINGS']];
+const TABS = [['play', 'HOME'], ['party', 'PARTY'], ['friends', 'FRIENDS'], ['locker', 'LOCKER'], ['quests', 'QUESTS'], ['settings', 'SETTINGS']];
 function renderMenu() {
   if (running) return;
   lobbyLineup();
@@ -144,7 +144,7 @@ function renderMenu() {
 function changedLook() { persist(); Net.setLook(save.look); renderMenu(); }
 
 function showLobby(text) {
-  running = false; banner = text || ''; tab = 'play';
+  running = false; banner = text || ''; tab = 'play'; stormMesh.visible = false;
   for (const a of actors) scene.remove(a.g);
   actors = []; lobbyKey = '';
   $('menu').style.display = 'flex'; $('hud').style.display = 'none'; $('touch').style.display = 'none';

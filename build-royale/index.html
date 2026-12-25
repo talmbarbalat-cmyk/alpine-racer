@@ -54,8 +54,9 @@ button{font:800 18px system-ui;padding:12px 30px;border:0;border-radius:10px;bac
 #menu header{right:14px;top:8px;text-align:right;pointer-events:none}
 #menu h1{font-size:clamp(22px,4.5vw,44px);font-style:italic;letter-spacing:2px}
 #who{font-weight:800;color:#ffd83d}
-#tabs{left:10px;top:8px;display:flex;flex-direction:column;gap:5px}
-#tabs button{font-size:13px;padding:7px 14px;background:#0a1440cc;color:#fff;text-align:left;width:104px}
+#side{left:10px;top:8px;width:104px;display:flex;flex-direction:column;gap:8px;max-height:calc(100% - 12px);overflow:auto;touch-action:pan-y}
+#tabs{display:flex;flex-direction:column;gap:4px}
+#tabs button{font-size:12px;padding:6px 12px;background:#0a1440cc;color:#fff;text-align:left;width:104px}
 #tabs button.on{background:#ffd83d;color:#221}
 #panel{left:124px;top:8px;width:min(290px,calc(100% - 134px));max-height:calc(100% - 16px);overflow:auto;background:#0a1440b0;border-radius:12px;padding:10px 12px;touch-action:pan-y;font-size:13px;line-height:1.5}
 #panel h2{font-size:15px;margin:6px 0}
@@ -69,7 +70,7 @@ button{font:800 18px system-ui;padding:12px 30px;border:0;border-radius:10px;bac
 button.alt{background:#fff3;color:#fff}
 #panel button.sw{width:34px;height:34px;padding:0;border:2px solid #0006}
 #panel button.sw.on{border:3px solid #fff}
-#play{right:18px;bottom:16px;font-size:28px;padding:14px 44px;font-style:italic;box-shadow:0 4px 0 #0007}
+#side #play{font-size:21px;padding:12px 0;font-style:italic;box-shadow:0 3px 0 #0007;flex:none}
 #play:disabled{opacity:.6}
 #invite{right:14px;top:84px;display:none;gap:8px;align-items:center;background:#2a5cc4;border-radius:10px;padding:8px 10px;font-weight:700}
 #invite button{font-size:12px;padding:6px 10px}
@@ -83,6 +84,14 @@ button.alt{background:#fff3;color:#fff}
 .dmg{position:fixed;z-index:4;pointer-events:none;font:900 18px system-ui;color:#fff;text-shadow:0 0 3px #000,0 1px 2px #000;animation:rise .7s forwards}
 .dmg.head{color:#ffd83d;font-size:23px}
 @keyframes rise{to{transform:translateY(-36px);opacity:0}}
+.touch #slots{top:104px;bottom:auto}
+.touch #bars{top:160px;bottom:auto}
+.touch #msg{top:200px}
+#drop{display:none;left:50%;top:44%;transform:translate(-50%,-50%);pointer-events:auto;font-size:26px;padding:16px 40px;z-index:3}
+#hud.riding #drop{display:block}
+#hud.riding #msg,#hud.riding #cross{display:none}
+@media (orientation:landscape) and (max-height:340px){.touch #slots,.touch #bars{margin-left:-80px}}
+#touch{--lift:clamp(0px,100vh - 330px,48px)}
 </style>
 </head>
 <body>
@@ -90,6 +99,7 @@ button.alt{background:#fff3;color:#fff}
 <div id="vig"></div>
 <div id="hud">
   <div id="scope"></div>
+  <button type="button" id="drop">⬇ DROP</button>
   <div id="compass"></div><div id="squad"></div><div id="elim"></div><button type="button" id="quit">☰ LOBBY</button>  <div id="goo"></div><div id="hurt"></div>
   <canvas id="map" width="320" height="320"></canvas>
   <div id="info"></div><div id="feed"></div><div id="msg"></div><div id="cross">+</div>
@@ -101,10 +111,9 @@ button.alt{background:#fff3;color:#fff}
 </div>
 <div id="menu">
   <header><h1>STORMFORT</h1><span id="who"></span></header>
-  <nav id="tabs"></nav>
+  <div id="side"><button type="button" id="play">PLAY</button><nav id="tabs"></nav></div>
   <div id="panel"></div>
   <div id="invite"></div>
-  <button type="button" id="play">PLAY</button>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="art.js"></script>

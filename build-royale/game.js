@@ -397,15 +397,15 @@ function button(id, icon, label, pos, down, up) {
   const end = () => { last = null; b.classList.remove('down'); if (up) up(); };
   b.addEventListener('pointerup', end); b.addEventListener('pointercancel', end);
 }
-const R = (r, b) => ({ right: `calc(${r}px + env(safe-area-inset-right))`, bottom: `calc(${b}px + env(safe-area-inset-bottom))` });
-const L = (l, b) => ({ left: `calc(${l}px + env(safe-area-inset-left))`, bottom: `calc(${b}px + env(safe-area-inset-bottom))` });
+const R = (r, b) => ({ right: `calc(${r}px + env(safe-area-inset-right))`, bottom: `calc(${b}px + var(--lift) + env(safe-area-inset-bottom))` });
+const L = (l, b) => ({ left: `calc(${l}px + env(safe-area-inset-left))`, bottom: `calc(${b}px + var(--lift) + env(safe-area-inset-bottom))` });
 const big = (pos, size) => ({ ...pos, width: size + 'px', height: size + 'px' });
 // fighting
 button('bFire', '🔥', 'FIRE', big(R(22, 96), 84), () => touch.fire = true, () => touch.fire = false);
 button('bAim', '🎯', 'AIM', R(34, 196), () => aim(!me.ads));
 button('bJump', '⤒', 'JUMP', R(122, 66), jump);
 button('bCrouch', '⤓', 'SLIDE', R(130, 144), crouch);
-button('bHeal', '🧪', 'HEAL', L(14, 180), () => usePotion(me));
+button('bHeal', '🧪', 'HEAL', L(14, 100), () => usePotion(me));
 // building
 button('bWall', '🧱', 'WALL', big(R(22, 100), 80), () => build(me, 'wall'));
 button('bRamp', '📐', 'RAMP', big(R(116, 66), 72), () => build(me, 'ramp'));
@@ -414,6 +414,8 @@ button('bMat', '🪵', 'WOOD', R(122, 154), swapMat);
 button('bBuild', '🔨', 'BUILD', R(210, 112), () => setBuild(!building));
 for (const id of ['bFire', 'bAim', 'bJump', 'bCrouch', 'bHeal']) $(id).classList.add('fight');
 for (const id of ['bWall', 'bRamp', 'bFloor', 'bMat']) $(id).classList.add('make');
+
+$('drop').addEventListener('pointerdown', e => { e.preventDefault(); jump(); });
 
 // ---------- HUD ----------
 const mapG = $('map').getContext('2d');
@@ -439,6 +441,7 @@ function hud() {
   $('bAim').classList.toggle('on', me.ads); $('bCrouch').classList.toggle('on', me.crouch);
   $('bHeal').classList.toggle('none', !(me.potions && (me.hp < 100 || me.shield < 100)));
   $('bMat').firstChild.textContent = me.mat === 'wood' ? '🪵' : '🪨'; $('bMat').lastChild.textContent = me.mat.toUpperCase();
+  $('hud').classList.toggle('riding', !!me.riding);
   $('hp').style.width = me.hp + '%'; $('sh').style.width = me.shield + '%';
   $('hpt').textContent = '❤ ' + Math.ceil(me.hp); $('sht').textContent = '🛡 ' + Math.ceil(me.shield);
   const p = PHASES[storm.phase];
@@ -670,7 +673,7 @@ function start(go) {
   }
   me.yaw = mini ? me.yaw : flight.angle; me.pitch = -0.35;
   for (let i = 0; i < 130; i++) { const x = rand(-MAP, MAP), z = rand(-MAP, MAP); if (![...near(x, z, 2)].length) spawnItem(GUNS[i % 3], x, 0, z); }
-  running = true; setBuild(false);
+  running = true; setBuild(false); stormMesh.visible = true; updateStorm(0);
   $('menu').style.display = 'none'; $('hud').style.display = 'block'; $('touch').style.display = isTouch ? 'block' : 'none';
   $('hud').classList.toggle('touch', isTouch);
   try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch (e) {}
