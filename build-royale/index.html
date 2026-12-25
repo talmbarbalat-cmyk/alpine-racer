@@ -49,13 +49,48 @@ button{font:800 18px system-ui;padding:12px 30px;border:0;border-radius:10px;bac
 #touch.building .make{display:flex}
 #hud.building #slots,#hud.building #cross{opacity:.25}
 #bBuild{background:#2a5cc4bb}
+#menu{position:fixed;inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);z-index:10;pointer-events:none;text-shadow:0 1px 3px #000}
+#menu>*{position:absolute;pointer-events:auto}
+#menu header{right:14px;top:8px;text-align:right;pointer-events:none}
+#menu h1{font-size:clamp(22px,4.5vw,44px);font-style:italic;letter-spacing:2px}
+#who{font-weight:800;color:#ffd83d}
+#tabs{left:10px;top:8px;display:flex;flex-direction:column;gap:5px}
+#tabs button{font-size:13px;padding:7px 14px;background:#0a1440cc;color:#fff;text-align:left;width:104px}
+#tabs button.on{background:#ffd83d;color:#221}
+#panel{left:124px;top:8px;width:min(290px,calc(100% - 134px));max-height:calc(100% - 16px);overflow:auto;background:#0a1440b0;border-radius:12px;padding:10px 12px;touch-action:pan-y;font-size:13px;line-height:1.5}
+#panel h2{font-size:15px;margin:6px 0}
+#panel p{margin:6px 0}
+#panel button{font-size:12px;padding:7px 11px}
+#panel input{font:700 14px system-ui;padding:6px 8px;border-radius:8px;border:0;width:120px;-webkit-user-select:text;user-select:text}
+.row{display:flex;align-items:center;gap:6px;margin:5px 0}
+.row span{flex:1;min-width:0}
+.grid{display:flex;flex-wrap:wrap;gap:6px}
+.grid button{min-width:38px}
+button.alt{background:#fff3;color:#fff}
+#panel button.sw{width:34px;height:34px;padding:0;border:2px solid #0006}
+#panel button.sw.on{border:3px solid #fff}
+#play{right:18px;bottom:16px;font-size:28px;padding:14px 44px;font-style:italic;box-shadow:0 4px 0 #0007}
+#play:disabled{opacity:.6}
+#invite{right:14px;top:84px;display:none;gap:8px;align-items:center;background:#2a5cc4;border-radius:10px;padding:8px 10px;font-weight:700}
+#invite button{font-size:12px;padding:6px 10px}
+#compass{left:50%;top:6px;transform:translateX(-50%);font:800 12px system-ui;white-space:pre}
+#squad{left:8px;top:150px;font:700 12px system-ui;white-space:pre}
+#hud:not(.touch) #squad{top:100px}
+#elim{left:50%;top:32%;transform:translateX(-50%);font:900 italic 24px system-ui;color:#ffd83d;white-space:nowrap;opacity:0}
+@keyframes pop{0%{opacity:0;scale:1.6}10%{opacity:1;scale:1}80%{opacity:1}100%{opacity:0}}
+#quit{left:50%;top:24px;transform:translateX(-50%);pointer-events:auto;font-size:10px;padding:4px 9px;background:#0007;color:#fff}
+#msg{top:26%}
+.dmg{position:fixed;z-index:4;pointer-events:none;font:900 18px system-ui;color:#fff;text-shadow:0 0 3px #000,0 1px 2px #000;animation:rise .7s forwards}
+.dmg.head{color:#ffd83d;font-size:23px}
+@keyframes rise{to{transform:translateY(-36px);opacity:0}}
 </style>
 </head>
 <body>
 <canvas id="c3"></canvas>
 <div id="vig"></div>
 <div id="hud">
-  <div id="scope"></div>  <div id="goo"></div><div id="hurt"></div>
+  <div id="scope"></div>
+  <div id="compass"></div><div id="squad"></div><div id="elim"></div><button type="button" id="quit">☰ LOBBY</button>  <div id="goo"></div><div id="hurt"></div>
   <canvas id="map" width="320" height="320"></canvas>
   <div id="info"></div><div id="feed"></div><div id="msg"></div><div id="cross">+</div>
   <div id="bars"><div class="bar"><i id="sh" style="background:#2b8cff"></i><span id="sht"></span></div><div class="bar"><i id="hp" style="background:#2fbf4a"></i><span id="hpt"></span></div></div>
@@ -64,18 +99,19 @@ button{font:800 18px system-ui;padding:12px 30px;border:0;border-radius:10px;bac
 <div id="touch">
   <div id="stick"><div id="knob"></div></div>
 </div>
-<div class="screen" id="menu">
-  <h1>STORMFORT</h1>
-  <p>23 bots. Drop in, loot, harvest, build. Outlast the <b>Nutella &amp; peanut butter storm</b>. Last one standing wins.</p>
-  <div class="pick" id="diff"><button data-d="0" class="on">Chill</button><button data-d="1">Normal</button><button data-d="2">Sweaty</button></div>
-  <button id="play">DROP IN</button>
-  <p><b>Touch:</b> left thumb moves, drag right side to aim. Put the crosshair on a rival and you shoot automatically. Walk into chests to open them. Tap BUILD for walls, ramps and floors, DONE to fight again. Push the stick fully up to sprint, then tap SLIDE.<br><b>Keyboard:</b> WASD, mouse, click, right-click aim, Shift sprint, C crouch/slide, Space, 1-5 weapons, Q wall, Z floor, X ramp, G material, E open, H heal, M map.</p>
-  <p id="stats"></p>
+<div id="menu">
+  <header><h1>STORMFORT</h1><span id="who"></span></header>
+  <nav id="tabs"></nav>
+  <div id="panel"></div>
+  <div id="invite"></div>
+  <button type="button" id="play">PLAY</button>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="art.js"></script>
 <script src="world.js"></script>
 <script src="fx.js"></script>
+<script src="net.js"></script>
 <script src="game.js"></script>
+<script src="menu.js"></script>
 </body>
 </html>

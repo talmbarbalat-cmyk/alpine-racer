@@ -220,7 +220,7 @@ const FINISH = { metal: { rough: 0.32, metal: 0.8 }, poly: { rough: 0.62, metal:
 const gunGeos = {};
 // each gun wears its own bold colour, and everything is beefed up sideways
 const SKIN_OF = { pick: [0xaab4bd, 0x35d0c8], rifle: [TAN, 0x2f7cf0], shotgun: [DARK, 0x34b84a], smg: [DARK, 0xa347ee], sniper: [0x55381f, 0xf08a1c] };
-const GUN_SCALE = 1.32, FAT = 1.5, TALL = 1.15;
+const GUN_SCALE = 0.88, FAT = 1.15, TALL = 1.02;
 for (const id in GUNDEF) {
   const [from, to] = SKIN_OF[id];
   gunGeos[id] = Object.keys(FINISH).filter(f => GUNDEF[id][f]).map(f => [merge(GUNDEF[id][f].map(([g, c, m]) => [g, c === from ? to : c, m])).scale(FAT, TALL, 1), f]);

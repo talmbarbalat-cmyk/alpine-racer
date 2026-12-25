@@ -1,7 +1,8 @@
 // World: scene, colliders, building pieces, raycasts, the storm.
 'use strict';
 const MAP = 150, CELL = 4, LVL = 3;
-const rand = (a, b) => a + Math.random() * (b - a);
+let worldRng = Math.random;
+const rand = (a, b) => a + worldRng() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c3'), antialias: true });
@@ -54,7 +55,8 @@ function damageSolid(s, dmg) {
   s.hp -= dmg;
   if (s.hp <= 0) {
     burst(new THREE.Vector3((s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2, (s.z0 + s.z1) / 2), s.yields === 'stone' ? 0x9a9a96 : 0xb98a55, 18, 6, 0.22);
-    removeSolid(s); if (s.key) { pieces.delete(s.key); collapse(); } }
+    removeSolid(s);
+    if (s.key && typeof Net !== 'undefined') Net.broken.push(s.key); if (s.key) { pieces.delete(s.key); collapse(); } }
 }
 
 // ---------- building ----------
@@ -244,9 +246,9 @@ function genWorld() {
 }
 // a 3x2 cell cottage: doors front and back, windows, pitched shingle roof, porch, chimney
 function house(cx, cz) {
-  const stone = Math.random() < 0.4, m = stone ? 'stone' : 'wood';
-  const col = stone ? [0xd8826a, 0xd9d4c8, 0xc9a27e][Math.random() * 3 | 0] : [0xf0e2bc, 0x8fc0dc, 0xe79a86, 0xa9cfa0, 0xf4f1ea][Math.random() * 5 | 0];
-  const roof = [0x9a4436, 0x3f5f7a, 0x55504c, 0x4f6f46][Math.random() * 4 | 0];
+  const stone = rand(0, 1) < 0.4, m = stone ? 'stone' : 'wood';
+  const col = stone ? [0xd8826a, 0xd9d4c8, 0xc9a27e][rand(0, 1) * 3 | 0] : [0xf0e2bc, 0x8fc0dc, 0xe79a86, 0xa9cfa0, 0xf4f1ea][rand(0, 1) * 5 | 0];
+  const roof = [0x9a4436, 0x3f5f7a, 0x55504c, 0x4f6f46][rand(0, 1) * 4 | 0];
   const h = { ceiling: [], deco: [] };
   const put = (spec, material, color, style) => { if (pieces.has(spec.key)) return; placePiece(spec, material, color, style); spec.house = h; return spec; };
   for (let i = 0; i < 3; i++) {
@@ -313,13 +315,13 @@ stormMesh.position.y = 44; scene.add(stormMesh);
 // [seconds waiting, seconds shrinking, next radius, damage per second]
 const PHASES = [[20, 40, 100, 1], [30, 35, 65, 2], [25, 30, 35, 4], [20, 25, 15, 6], [15, 25, 0, 10]];
 let storm;
-function resetStorm() { storm = { x: 0, z: 0, r: 155, phase: -1, t: 0, dmg: 1 }; nextPhase(); }
+function resetStorm(rng) { storm = { x: 0, z: 0, r: 155, phase: -1, t: 0, dmg: 1, rng }; nextPhase(); }
 function nextPhase() {
   const s = storm; s.phase++; s.t = 0;
   const p = PHASES[s.phase]; if (!p) return;
-  const room = Math.max(0, Math.min(s.r, MAP) - p[2]) * 0.7, a = rand(0, 7);
+  const room = Math.max(0, Math.min(s.r, MAP) - p[2]) * 0.7, rng = s.rng || Math.random, a = rng() * 7;
   s.from = { x: s.x, z: s.z, r: s.r };
-  s.to = { x: s.x + Math.cos(a) * rand(0, room), z: s.z + Math.sin(a) * rand(0, room), r: p[2] };
+  s.to = { x: s.x + Math.cos(a) * rng() * room, z: s.z + Math.sin(a) * rng() * room, r: p[2] };
 }
 function updateStorm(dt) {
   const s = storm, p = PHASES[s.phase];
