@@ -9,6 +9,7 @@ const WEAPONS = {
   sniper:  { name: 'Sniper',  dmg: 95, rate: 1.6,  range: 260, spread: 0.002, mag: 1, reload: 2.2, col: 0xffa020 },
 };
 const GUNS = ['rifle', 'shotgun', 'smg', 'sniper'];
+const BOT_TOTAL = 99;
 const NAMES = ['Nova', 'Biscuit', 'Juno', 'Pixel', 'Mango', 'Ziggy', 'Waffle', 'Comet', 'Pickle', 'Echo', 'Taco', 'Rook', 'Sunny', 'Gizmo', 'Fern', 'Bolt', 'Maple', 'Orbit', 'Noodle', 'Vex', 'Peaches', 'Dash', 'Cosmo'];
 const DIFF = [{ err: 0.17, react: 2, dmg: 0.3, build: 0.05 }, { err: 0.11, react: 1.3, dmg: 0.45, build: 0.15 }, { err: 0.06, react: 0.8, dmg: 0.65, build: 0.35 }];
 let difficulty = 0, aimed = null, actors = [], me = null, items = [], fx = [], running = false, elapsed = 0, spectate = null;
@@ -37,13 +38,13 @@ const loud = p => me ? clamp(1 - me.pos.distanceTo(p) / 80, 0, 1) * 0.12 : 0;
 
 // ---------- actors ----------
 function makeActor(name, bot, i) {
-  const x = rand(-MAP + 15, MAP - 15), z = rand(-MAP + 15, MAP - 15);
+  const x = 0, z = 0;
   const a = {
-    name, bot, lastHit: -99, pos: new THREE.Vector3(x, bot ? rand(35, 60) : 55, z), vy: 0, yaw: rand(0, 7), pitch: 0, ground: false, drop: true,
+    name, bot, riding: false, lastHit: -99, pos: new THREE.Vector3(x, bot ? rand(35, 60) : 55, z), vy: 0, yaw: rand(0, 7), pitch: 0, ground: false, drop: true,
     hp: 100, shield: bot ? 0 : 50, alive: true, kills: 0, inv: bot ? ['pick'] : ['pick', 'rifle'], sel: bot ? 0 : 1, ammo: bot ? {} : { rifle: 30 }, wood: bot ? 60 : 150, stone: bot ? 0 : 50, mat: 'wood',
     potions: 0, crouch: false, sprint: false, ads: false, slide: 0, slideCool: 0, sx: 0, sz: 0, cool: 0, reload: 0, heal: 0, walk: 0,
     ai: { think: rand(0, 0.3), goal: null, target: null, seen: 0, strafe: 1, buildCool: 0, stuck: 0 },
-    ...characterModel(bot ? new THREE.Color().setHSL(i / 23, 0.85, 0.5).getHex() : 0xffb414, i),
+    ...characterModel(bot ? COLORS[i % 8] : 0xffb414, bot ? i % 6 : 0),
   };
   return a;
 }
@@ -53,7 +54,8 @@ const dirOf = (yaw, pitch) => new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch),
 
 function hurt(a, dmg, by) {
   if (!a.alive) return;
-  if (a.remote || (a.bot && Net.match && !Net.match.leader)) { if (by === me || (by && by.bot && a.remote)) Net.hit(a, dmg); return; }
+  if (a.remote || (a.bot && Net.match && !Net.match.leader)) { if (by === me || (by && by.bot && a.remote && !versus())) Net.hit(a, dmg); return; }
+  if (by && by.attacker) by = by.attacker;
   const s = by ? Math.min(a.shield, dmg) : 0; // storm ignores shields
   a.shield -= s; a.hp -= dmg - s; a.heal = 0;
   a.lastHit = elapsed;
@@ -74,8 +76,10 @@ function die(a, by) {
 // the match ends when your whole squad is out, or every bot is
 function checkEnd() {
   const squad = actors.filter(a => !a.bot && a.alive).length, bots = actors.filter(a => a.bot && a.alive).length;
-  if (!squad) endScreen(false, bots + 1); else if (!bots) endScreen(true, 1);
+  if (versus()) { if (!me.alive) endScreen(false, squad + 1); else if (squad === 1) endScreen(true, 1); }
+  else if (!squad) endScreen(false, bots + 1); else if (!bots) endScreen(true, 1);
 }
+const versus = () => !!Net.match && Net.match.mode === 'versus';
 function banner2(text) { const e = $('elim'); e.textContent = text; e.style.animation = 'none'; void e.offsetWidth; e.style.animation = 'pop 2s forwards'; }
 // floating damage numbers
 function dmgNumber(pos, amount, head) {
@@ -102,8 +106,8 @@ function spawnItem(kind, x, y, z, n) {
 function openChest(c, a) {
   c.open = true; c.lid.rotation.x = -1.9; if (a === me) quest('chests');
   const r = Math.random();
-  spawnItem(GUNS[r < 0.35 ? 0 : r < 0.6 ? 1 : r < 0.85 ? 2 : 3], c.x + 1.1, 0, c.z);
-  spawnItem('potion', c.x - 1.1, 0, c.z);
+  spawnItem(GUNS[r < 0.35 ? 0 : r < 0.6 ? 1 : r < 0.85 ? 2 : 3], c.x + 1.1, c.y || 0, c.z);
+  spawnItem('potion', c.x - 1.1, c.y || 0, c.z);
   a.wood += 30; a.stone += 10; beep(900, 0.3, loud(a.pos), 'sine');
 }
 function pickup(a, it) {
@@ -126,7 +130,7 @@ function tracer(from, to, col) {
 }
 function fire(a, origin, dir) {
   const id = a.inv[a.sel], w = WEAPONS[id];
-  if (a.cool > 0 || a.reload > 0 || a.drop) return;
+  if (a.cool > 0 || a.reload > 0 || a.drop || a.riding) return;
   if (w.mag && !(a.ammo[id] > 0)) return startReload(a);
   a.cool = w.rate; a.heal = 0; a.fired = (a.fired || 0) + 1; if (a === me) a.emote = 0;
   if (w.mag) a.ammo[id]--;
@@ -147,7 +151,7 @@ function fire(a, origin, dir) {
     const world = rayWorld(o, d, w.range);
     let best = world.t, victim = null, head = false;
     for (const b of actors) {
-      if (b === a || !b.alive || (!a.bot && !b.bot)) continue; // no friendly fire
+      if (b === a || !b.alive || b.riding || (!a.bot && !b.bot && !versus())) continue; // no friendly fire on a team
       const q = b.pos, t = rayBox(o, d, q.x - 0.5, q.y, q.z - 0.5, q.x + 0.5, q.y + (b.crouch ? 1.45 : 2.05), q.z + 0.5);
       if (t !== null && t < best) { best = t; victim = b; head = o.y + d.y * t > q.y + (b.crouch ? 1 : 1.5); }
     }
@@ -168,7 +172,7 @@ function fire(a, origin, dir) {
 }
 function startReload(a) { const id = a.inv[a.sel], w = WEAPONS[id]; if (w.mag && a.reload <= 0 && a.ammo[id] < w.mag) a.reload = w.reload; }
 function build(a, type) {
-  if (!a.alive || a.drop) return false;
+  if (!a.alive || a.drop || a.riding) return false;
   if (a[a.mat] < BUILD_COST) a.mat = a.mat === 'wood' ? 'stone' : 'wood';
   if (a[a.mat] < BUILD_COST) { if (a === me) say('Need materials: axe a tree or rock'); return false; }
   const dir = ((Math.round(a.yaw / (Math.PI / 2)) % 4) + 4) % 4, face = [1, 0, 3, 2][dir]; // yaw 0 = +z
@@ -201,7 +205,7 @@ function aimAssist() {
   const o = camera.position, fwd = camera.getWorldDirection(new THREE.Vector3());
   let best = null, ba = isTouch ? 0.11 : 0.06;
   for (const b of actors) {
-    if (!b.bot || !b.alive || b.drop) continue;
+    if ((!b.bot && !versus()) || b === me || !b.alive || b.drop || b.riding) continue;
     const to = new THREE.Vector3(b.pos.x, b.pos.y + 1.25, b.pos.z).sub(o), d = to.length();
     if (d > Math.min(80, weapon(me).range)) continue;
     const ang = fwd.angleTo(to);
@@ -210,7 +214,7 @@ function aimAssist() {
   return best;
 }
 function assist(dt) {
-  for (const c of chests) if (!c.open && me.pos.y < 2 && Math.hypot(c.x - me.pos.x, c.z - me.pos.z) < 2.6) openChest(c, me);
+  for (const c of chests) if (!c.open && Math.abs(me.pos.y - (c.y || 0)) < 2 && Math.hypot(c.x - me.pos.x, c.z - me.pos.z) < 2.6) openChest(c, me);
   if (elapsed - me.lastHit > 5 && !inStorm(me.pos)) {
     me.hp = Math.min(100, me.hp + 8 * dt);
     if (me.shield < 60 && me.potions) usePotion(me);
@@ -227,7 +231,7 @@ function think(a) {
   // pick best visible enemy
   let best = null, bd = a.inv.length > 1 ? (elapsed < 45 ? 30 : 65) : 9; // calmer opening
   for (const b of actors) {
-    if (b === a || !b.alive || b.drop) continue;
+    if (b === a || !b.alive || b.drop || b.riding) continue;
     const d = a.pos.distanceTo(b.pos);
     if (d < (b === ai.target ? bd + 25 : bd) && canSee(a, b)) { best = b; bd = d; }
   }
@@ -243,14 +247,15 @@ function think(a) {
   let g = null, gd = 1e9;
   const consider = (x, z, why, bias, ref) => { const d = Math.hypot(x - a.pos.x, z - a.pos.z) * bias; if (d < gd) { gd = d; g = { x, z, why, ref }; } };
   for (const it of items) if (it.y < 1 && (it.kind === 'potion' || (!a.inv.includes(it.kind) && a.inv.length < 5))) consider(it.x, it.z, 'item', 1);
-  for (const c of chests) if (!c.open) consider(c.x, c.z, 'chest', a.inv.length < 3 ? 1 : 2, c);
+  for (const c of chests) if (!c.open && !c.y) consider(c.x, c.z, 'chest', a.inv.length < 3 ? 1 : 2, c);
   if (a.wood < 60) for (const s of near(a.pos.x, a.pos.z, 30)) if (s.yields) consider((s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2, 'farm', 1.4, s);
   if (!g || gd > 90) g = { x: storm.x + rand(-0.6, 0.6) * Math.min(storm.r, MAP), z: storm.z + rand(-0.6, 0.6) * Math.min(storm.r, MAP), why: 'roam' };
   g.until = elapsed + 9; ai.goal = g;
 }
 function botUpdate(a, dt) {
   const ai = a.ai, D = DIFF[difficulty];
-  if ((ai.think -= dt) <= 0) { ai.think = rand(0.3, 0.5); think(a); }
+  if ((ai.think -= dt) <= 0) { ai.think = me && a.pos.distanceTo(me.pos) > 150 ? rand(0.9, 1.3) : rand(0.3, 0.5); think(a); }
+  if (a.drop && ai.land) { const dx = ai.land.x - a.pos.x, dz = ai.land.z - a.pos.z, d = Math.hypot(dx, dz) || 1; a.yaw = Math.atan2(dx, dz); return d > 4 ? [dx / d * 6.4, dz / d * 6.4] : [0, 0]; }
   ai.buildCool -= dt;
   let mx = 0, mz = 0;
   // bot habits: now and then stop dead and look around
@@ -326,10 +331,13 @@ function crouch() {
 function aim(on) { if (!me || !me.alive || me.drop) return; if (on && !me.sel && me.inv.length > 1) me.sel = 1; me.ads = on && me.sel > 0; }
 function interact() {
   if (!me || !me.alive) return;
-  const c = chests.find(c => !c.open && Math.hypot(c.x - me.pos.x, c.z - me.pos.z) < 3 && me.pos.y < 2);
+  const c = chests.find(c => !c.open && Math.hypot(c.x - me.pos.x, c.z - me.pos.z) < 3 && Math.abs(me.pos.y - (c.y || 0)) < 2);
   if (c) openChest(c, me);
 }
-const jump = () => { if (me && me.alive && me.ground) { me.vy = 8.5; me.slide = 0; me.crouch = false; } };
+function leap(a) {
+  a.riding = false; a.drop = true; a.ground = false; a.vy = -2; a.pos.copy(blimp.position); a.pos.y -= 9;
+}
+const jump = () => { if (me && me.riding) { if (flight.t > 1.5) leap(me); } else if (me && me.alive && me.ground) { me.vy = 8.5; me.slide = 0; me.crouch = false; } };
 function emote() { if (me && me.alive && me.ground) me.emote = me.emote > 0 ? 0 : 4; }
 function swapMat() { me.mat = me.mat === 'wood' ? 'stone' : 'wood'; say('Building with ' + me.mat); }
 const toggleMap = () => { bigMap = !bigMap; $('map').classList.toggle('big', bigMap); };
@@ -414,7 +422,10 @@ function drawMap() {
   mapG.fillStyle = '#5c2c0c'; mapG.fillRect(0, 0, 320, 320);
   mapG.save(); mapG.beginPath(); mapG.arc(X(storm.x), X(storm.z), storm.r * k, 0, 7); mapG.clip();
   mapG.fillStyle = '#5aa848'; mapG.fillRect(0, 0, 320, 320); mapG.restore();
-  mapG.fillStyle = '#ddd'; for (const p of pieces.values()) if (p.lv === 1 && p.type === 'floor') mapG.fillRect(X(p.x0), X(p.z0), 4, 4);
+  mapG.fillStyle = '#ddd'; for (const p of pieces.values()) if (p.lv === 1 && p.type === 'floor') mapG.fillRect(X(p.x0), X(p.z0), 2, 2);
+  for (const p of PLACES) { mapG.fillStyle = '#' + p.ground.toString(16).padStart(6, '0'); mapG.beginPath(); mapG.arc(X(p.x), X(p.z), p.r * k, 0, 7); mapG.fill(); }
+  if (bigMap) { mapG.font = 'bold 10px system-ui'; mapG.textAlign = 'center'; mapG.fillStyle = '#111'; for (const p of PLACES) mapG.fillText(p.name, X(p.x), X(p.z) + 3); }
+  if (flight.on) { mapG.strokeStyle = '#2f7cf0'; mapG.lineWidth = 3; mapG.beginPath(); mapG.moveTo(160, 160); mapG.lineTo(X(blimp.position.x), X(blimp.position.z)); mapG.stroke(); }
   mapG.fillStyle = '#ffd83d'; for (const c of chests) if (!c.open) mapG.fillRect(X(c.x) - 2, X(c.z) - 2, 4, 4);
   mapG.lineWidth = 5; mapG.strokeStyle = '#e8ac52'; mapG.beginPath(); mapG.arc(X(storm.x), X(storm.z), storm.r * k, 0, 7); mapG.stroke();
   if (storm.to) { mapG.lineWidth = 2; mapG.strokeStyle = '#fff'; mapG.beginPath(); mapG.arc(X(storm.to.x), X(storm.to.z), storm.to.r * k, 0, 7); mapG.stroke(); }
@@ -453,6 +464,11 @@ function hud() {
 // ---------- animation ----------
 function animate(a, dt) {
   a.g.position.copy(a.pos); a.g.rotation.y = a.yaw;
+  const far = camera.position.distanceTo(a.pos);
+  a.g.visible = !a.riding && (a === me || far < (a.drop ? 220 : 130));
+  if (!a.g.visible) return;
+  const detail = far < 45;
+  if (a.detail !== detail) { a.detail = detail; a.g.traverse(o => o.castShadow !== undefined && o.isMesh && (o.castShadow = detail)); }
   const id = a.inv[a.sel], sw = Math.sin(a.walk), air = !a.ground && !a.drop, sliding = a.slide > 0;
   if (a.held !== id) { a.held = id; a.hand.clear(); a.hand.add(gunModel(id)); }
   // ease between standing, crouching and sliding
@@ -483,18 +499,23 @@ function animate(a, dt) {
     a.hand.position.set(-0.24 + up * 0.14 + run * 0.08, 1.2 + up * 0.52 + Math.abs(sw) * 0.04 - re * 0.06, 0.32 - kick * 0.9);
     a.hand.rotation.set(-a.pitch + run * 0.35 - kick * 1.6 - re * 0.5, run * 0.5, -re * 0.7); a.hand.scale.setScalar(GUN_SCALE);
   }
-  a.hand.visible = !a.drop; a.glider.visible = a.drop;
+  a.hand.visible = !a.drop && far < 70; a.glider.visible = a.drop;
 }
 
 // ---------- game loop ----------
 function update(dt) {
   elapsed += dt;
   if (!Net.match || Net.match.leader) updateStorm(dt); else { updateStorm(0); stormTex.offset.x += dt * 0.04; stormTex.offset.y -= dt * 0.12; }
+  updateBlimp(dt);
   Net.sync(dt);
   if (!running) return;
   for (const a of actors) {
     if (!a.alive) continue;
     if (a.remote || (a.bot && Net.match && !Net.match.leader)) { a.cool -= dt; follow(a, dt); continue; }
+    if (a.riding) { // aboard until you (or the clock) say jump
+      a.pos.copy(blimp.position); a.g.visible = false;
+      if (flight.t > (a.bot ? a.ai.jumpAt : flight.len - 1) || !flight.on) leap(a); else continue;
+    }
     a.cool -= dt;
     if (a.reload > 0 && (a.reload -= dt) <= 0) a.ammo[a.inv[a.sel]] = weapon(a).mag;
     if (a.heal > 0 && (a.heal -= dt) <= 0) { a.potions--; if (a.hp < 100) a.hp = Math.min(100, a.hp + 50); else a.shield = Math.min(100, a.shield + 50); }
@@ -545,6 +566,11 @@ function update(dt) {
 let zoom = 0, recoil = 0;
 function updateCamera() {
   let v = me.alive ? me : spectate;
+  if (v && v.riding) { // chase view behind the blimp
+    const d = dirOf(me.yaw, clamp(me.pitch, -1.1, 0.3));
+    camera.position.copy(blimp.position).addScaledVector(d, -34); camera.position.y += 4; camera.lookAt(blimp.position.x, blimp.position.y - 6, blimp.position.z);
+    sky.position.copy(camera.position); followSun(camera.position); return;
+  }
   if (!me.alive && (!v || !v.alive)) v = spectate = actors.find(a => a.alive) || me;
   const pitch = v.pitch, d = dirOf(v.yaw, pitch), right = new THREE.Vector3(-Math.cos(v.yaw), 0, Math.sin(v.yaw));
   const head = new THREE.Vector3(v.pos.x, v.pos.y + (v.crouch ? 1.35 : 1.9), v.pos.z);
@@ -565,11 +591,11 @@ function updateCamera() {
   stormMesh.material.opacity = inStorm(camera.position) ? 0.45 : 0.72;
 }
 function step(dt) {
-  update(dt); if (!running) return; updateCamera(); updateScenery(dt);
+  update(dt); if (!running) return; updateCamera(); updateScenery(dt); cull(dt);
   $('cross').style.color = aimed ? '#ff4030' : '#fff';
   msgT -= dt; if (msgT <= 0) {
     const chestNear = me.alive && chests.some(c => !c.open && Math.hypot(c.x - me.pos.x, c.z - me.pos.z) < 3);
-    $('msg').textContent = me.drop && me.alive ? 'Gliding in: steer to a town' : me.alive && inStorm(me.pos) ? 'You\'re in the spread! Get to the circle' : chestNear ? 'Walk up to the chest' : '';
+    $('msg').textContent = me.riding ? 'Press JUMP (Space) to drop!' : me.drop && me.alive ? 'Gliding in: steer to a place' : me.alive && inStorm(me.pos) ? 'You\'re in the spread! Get to the circle' : chestNear ? 'Walk up to the chest' : '';
   }
   $('goo').style.opacity = me.alive && inStorm(me.pos) ? 1 : 0;
   $('hurt').style.opacity = Math.max(0, $('hurt').style.opacity - dt * 2);
@@ -591,10 +617,10 @@ function endScreen(won, place) {
   const xp = 100 + me.kills * 50 + (won ? 500 : Math.max(0, 25 - place) * 10); save.xp += xp; persist();
   touch.fire = false; mouseDown = false;
   banner2(won ? '🏆 VICTORY!' : `#${place} PLACE`);
-  const match = elapsed;
+  const match = elapsed, total = actors.length;
   setTimeout(() => {
     if (!running || !counted || elapsed < match) return;
-    const text = `${won ? '🏆 VICTORY!' : `#${place} of 24`} · ${me.kills} eliminations · +${xp} XP`;
+    const text = `${won ? '🏆 VICTORY!' : `#${place} of ${total}`} · ${me.kills} eliminations · +${xp} XP`;
     if (Net.match && Net.match.leader) Net.party.presence({ go: null }).catch(() => {});
     Net.match = null; showLobby(text);
   }, 2500);
@@ -606,28 +632,48 @@ function start(go) {
   lobbyModels = []; lobbyKey = '';
   for (const f of fx) scene.remove(f.l);
   Net.startMatch(go);
-  const diff = clamp(go.diff | 0, 0, 2); difficulty = diff;
+  difficulty = clamp(go.diff | 0, 0, 2);
+  const mini = !!Net.match && Net.match.mode === 'versus';
   withSeed(go.seed | 0, () => { genWorld(); });
-  resetStorm(seeded((go.seed | 0) + 1));
+  const rng = seeded((go.seed | 0) + 1);
+  PHASES = mini ? MINI_STORM : BIG_STORM;
+  resetStorm(rng);
+  const arena = PLACES[rng() * PLACES.length | 0];
+  if (mini) { // a friends match starts around one place, with a small storm
+    Object.assign(storm, { x: arena.x, z: arena.z, r: 100 });
+    storm.from = { x: arena.x, z: arena.z, r: 100 }; storm.to = { x: arena.x, z: arena.z, r: MINI_STORM[0][2] };
+  }
   items = []; fx = []; feedLines = []; elapsed = 0; spectate = null; counted = false; slotKey = ''; $('feed').textContent = '';
   me = makeActor('You', false, 0);
   scene.remove(me.g); Object.assign(me, characterModel(...lookOf(save.look)));
-  me.pos.set(20, 55, -45); me.yaw = -0.4; me.pitch = -0.35;
   actors = [me];
   if (Net.match) for (const m of Net.members) {
     if (m.me) { me.peer = m.peer; continue; }
     if (!go.who.includes(m.peer)) continue;
     const a = makeActor(m.name, false, 0); scene.remove(a.g);
-    Object.assign(a, characterModel(...lookOf(m.look)), { remote: true, peer: m.peer }); a.pos.set(20 + actors.length * 3, 55, -45);
+    Object.assign(a, characterModel(...lookOf(m.look)), { remote: true, peer: m.peer });
     actors.push(a);
   }
-  actors.push(...NAMES.map((n, i) => Object.assign(makeActor('Bot ' + n, true, i), { index: i, peer: 'b' + i })));
-  for (let i = 0; i < 30; i++) { const x = rand(-MAP, MAP), z = rand(-MAP, MAP); if (![...near(x, z, 2)].length) spawnItem(GUNS[i % 3], x, 0, z); }
+  if (!mini) actors.push(...Array.from({ length: BOT_TOTAL }, (_, i) => {
+    const n = NAMES[i % NAMES.length] + (i < NAMES.length ? '' : ' ' + (1 + Math.floor(i / NAMES.length)));
+    const a = Object.assign(makeActor('Bot ' + n, true, i), { index: i, peer: 'b' + i });
+    const p = PLACES[i % PLACES.length];
+    a.ai.jumpAt = rand(2, flight.len - 2); a.ai.land = { x: p.x + rand(-p.r, p.r), z: p.z + rand(-p.r, p.r) };
+    return a;
+  }));
+  if (mini) { // no blimp: glide straight down around the arena
+    flight.on = false; blimp.visible = false;
+    actors.forEach(a => { const k = go.who.indexOf(a.peer), ang = k * 6.283 / Math.max(2, go.who.length); a.pos.set(arena.x + Math.cos(ang) * 45, 30, arena.z + Math.sin(ang) * 45); a.drop = true; a.yaw = Math.atan2(arena.x - a.pos.x, arena.z - a.pos.z); });
+  } else {
+    startFlight(rng() * 6.283);
+    for (const a of actors) { a.riding = true; a.drop = false; a.pos.copy(blimp.position); a.g.visible = false; }
+  }
+  me.yaw = mini ? me.yaw : flight.angle; me.pitch = -0.35;
+  for (let i = 0; i < 130; i++) { const x = rand(-MAP, MAP), z = rand(-MAP, MAP); if (![...near(x, z, 2)].length) spawnItem(GUNS[i % 3], x, 0, z); }
   running = true; setBuild(false);
   $('menu').style.display = 'none'; $('hud').style.display = 'block'; $('touch').style.display = isTouch ? 'block' : 'none';
   $('hud').classList.toggle('touch', isTouch);
   try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch (e) {}
 }
-genWorld(); resetStorm(); updateStorm(0);
 requestAnimationFrame(frame);
 window.__game = { draws: () => renderer.info.render.calls, start, step, hud, state: () => ({ me, actors, items, pieces, storm, elapsed }), build: t => build(me, t) };

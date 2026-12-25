@@ -3,7 +3,7 @@
 
 // reflections and soft sky light for every surface, taken from the sky itself
 {
-  const env = new THREE.Scene(), dome = makeSky(); dome.scale.setScalar(0.1); env.add(dome);
+  const env = new THREE.Scene(), dome = makeSky(); dome.scale.setScalar(0.05); env.add(dome);
   const floor = new THREE.Mesh(new THREE.CircleGeometry(40, 24), new THREE.MeshBasicMaterial({ color: lin(0x5f7a3a), side: THREE.DoubleSide }));
   floor.rotation.x = -Math.PI / 2; floor.position.y = -3; env.add(floor);
   scene.environment = new THREE.PMREMGenerator(renderer).fromScene(env, 0.02).texture;
@@ -13,7 +13,7 @@
 {
   const parts = [];
   for (let i = 0; i < 46; i++) {
-    const a = i / 46 * Math.PI * 2, r = rnd(330, 390), h = rnd(45, 105), w = rnd(45, 75), x = Math.cos(a) * r, z = Math.sin(a) * r, turn = rnd(0, 7);
+    const a = i / 46 * Math.PI * 2, r = rnd(620, 720), h = rnd(80, 190), w = rnd(80, 140), x = Math.cos(a) * r, z = Math.sin(a) * r, turn = rnd(0, 7);
     parts.push([jitter(new THREE.ConeGeometry(1, 1, 9, 5), 0.12), i % 2 ? 0x6d86a6 : 0x7c94b0, at(x, h / 2 - 8, z, w, h, w, 0, turn)]);
     if (h > 70) parts.push([new THREE.ConeGeometry(1, 1, 9), 0xeef4fb, at(x, h * 0.86 - 8, z, w * 0.29, h * 0.29, w * 0.29, 0, turn)]);
   }
@@ -44,14 +44,11 @@ function updateGrass(p) {
   let n = 0;
   for (let i = ci - GRASS_N / 2; i < ci + GRASS_N / 2; i++) for (let j = cj - GRASS_N / 2; j < cj + GRASS_N / 2; j++) {
     const r = hash(i, j), x = (i + r) * GRASS_STEP, z = (j + hash(j, i)) * GRASS_STEP;
-    const bare = Math.abs(x) > MAP || Math.abs(z) > MAP || TOWNS.some(([a, b]) => Math.abs(x - a) < 22 && Math.abs(z - b) < 20) || onRoad(x, z);
+    const bare = Math.abs(x) > MAP || Math.abs(z) > MAP || inPlace(x, z) || onRoad(x, z);
     const k = bare ? 0 : 0.65 + r * 0.7;
     grass.setMatrixAt(n++, at(x, 0, z, k, k, k, 0, r * 20, 0));
   }
   grass.instanceMatrix.needsUpdate = true;
-}
-function onRoad(x, z) {
-  return TOWNS.slice(1).some(([tx, tz]) => { const t = clamp((x * tx + z * tz) / (tx * tx + tz * tz), 0, 1); return Math.hypot(x - tx * t, z - tz * t) < 2.8; });
 }
 
 // particles: muzzle flashes, hit chips, smashed-wall debris

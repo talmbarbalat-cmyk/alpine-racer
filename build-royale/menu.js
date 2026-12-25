@@ -16,7 +16,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const btn = (text, fn, cls) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; };
 
 // ---------- 3D lobby line-up ----------
-const SPOT = { x: 0, z: -20 };
+const SPOT = { x: 0, z: -2 };
 let lobbyModels = [], lobbyKey = '', lobbyT = 0;
 const lookOf = l => [COLORS[clamp(num(l && l[0]) | 0, 0, COLORS.length - 1)], clamp(num(l && l[1]) | 0, 0, 11)];
 function lobbyLineup() {
@@ -61,9 +61,10 @@ function renderMenu() {
   const nav = $('tabs'), body = $('panel'), active = document.activeElement, typing = active && active.tagName === 'INPUT' && body.contains(active);
   nav.textContent = '';
   for (const [id, label] of TABS) nav.append(btn(label, () => { tab = id; renderMenu(); }, id === tab ? 'on' : ''));
-  $('who').textContent = `${Net.nick} · Level ${level()}`;
+  $('who').textContent = `${Net.username || Net.nick} · Level ${level()}`;
   $('play').textContent = Net.isLeader ? (Net.members.length > 1 ? `PLAY (${Net.members.length})` : 'PLAY') : 'WAITING…';
   $('play').disabled = !Net.isLeader;
+  if (Net.isLeader && Net.mode === 'versus' && Net.members.length > 1) $('play').textContent = `FRIENDS MATCH (${Net.members.length})`;
   const inv = $('invite'); inv.textContent = ''; inv.style.display = Net.invite ? 'flex' : 'none';
   if (Net.invite) inv.append(el('span', '', `${Net.invite.from} invited you`), btn('JOIN', () => { const c = Net.invite.code; Net.invite = null; tab = 'party'; Net.joinParty(c); }), btn('✕', () => { Net.invite = null; renderMenu(); }, 'alt'));
   if (typing) return; // don't rebuild under someone's keyboard
@@ -73,13 +74,18 @@ function renderMenu() {
   const input = (id, value, hint, max) => { const i = el('input'); i.id = id; i.value = value; i.placeholder = hint; i.maxLength = max; return i; };
   if (tab === 'play') {
     if (banner) add(el('h2', '', banner));
-    note(Net.members.length > 1 ? `Squad of ${Net.members.length} against 23 bots. ${Net.isLeader ? 'You are party leader.' : 'The party leader starts the match.'}` : 'Solo against 23 bots. Outlast the Nutella & peanut butter storm.');
+    note(Net.members.length > 1 ? `Party of ${Net.members.length}. ${Net.isLeader ? 'You pick the mode in PARTY and start.' : 'The party leader starts the match.'}` : 'Solo against 99 bots. Ride the blimp, drop in, outlast the Nutella & peanut butter storm.');
     note(`Wins ${save.wins} · Matches ${save.games}`);
     note('Touch: left thumb moves, right side aims. Keys: WASD, mouse, Shift sprint, C slide, Q Z X build, B dance.');
   } else if (tab === 'party') {
     if (Net.status) note(Net.status);
     if (Net.code) {
       add(el('h2', '', 'Party code: ' + Net.code));
+      if (Net.isLeader) {
+        const g = el('div', 'grid');
+        for (const [id, label] of [['bots', 'TEAM vs 99 BOTS'], ['versus', 'FRIENDS ONLY']]) g.append(btn(label, () => { Net.mode = id; renderMenu(); }, Net.mode === id ? 'on' : 'alt'));
+        add(g); if (Net.mode === 'versus') note('A quick match with no bots: every player for themselves.');
+      }
       for (const m of Net.members) row((m === Net.members[0] ? '👑 ' : '👤 ') + m.name + (m.me ? ' (you)' : ''));
       row('', btn('LEAVE PARTY', () => Net.leaveParty(), 'alt'));
       note('Friends join by typing this code, or invite them from the Friends tab.');
@@ -90,20 +96,29 @@ function renderMenu() {
       note(`Up to ${PARTY_MAX} players squad up against the bots.`);
     }
   } else if (tab === 'friends') {
-    const i = input('nick', Net.nick, 'Your name', 16);
-    row('Your name', i, btn('SAVE', () => { i.blur(); Net.setNick(i.value); renderMenu(); }));
     if (Net.status) note(Net.status);
+    if (Net.lobby) {
+      add(el('h2', '', Net.username ? 'Your username: ' + Net.username : 'Pick your username'));
+      const i = input('nick', Net.username, '3-16 letters or numbers', 16);
+      row('', i, btn(Net.username ? 'CHANGE' : 'CLAIM', async () => { i.blur(); const v = i.value; Net.nameNote = 'Checking…'; renderMenu(); Net.nameNote = await Net.claimName(v); renderMenu(); }));
+      if (Net.nameNote) note(Net.nameNote);
+      if (Net.username) {
+        note('Your friend link:');
+        const link = input('link', Net.link(), '', 120); link.readOnly = true; link.style.width = '100%';
+        add(link); row('', btn('COPY LINK', () => { link.select(); navigator.clipboard?.writeText(link.value).then(() => { Net.nameNote = 'Link copied.'; renderMenu(); }, () => {}); }));
+      }
+    }
     add(el('h2', '', 'My friends'));
     const ids = Object.keys(Net.friends);
-    if (!ids.length) note('No friends yet.');
+    if (!ids.length) note('No friends yet. Send someone your link.');
     for (const id of ids) {
       const o = Net.online.find(o => o.key === id);
       row((o ? '🟢 ' : '⚪ ') + cleanName(Net.friends[id]), ...(o ? [btn('INVITE', () => Net.sendInvite(id))] : []), ...(o && o.code && o.code !== Net.code ? [btn('JOIN', () => Net.joinParty(o.code))] : []), btn('✕', () => Net.removeFriend(id), 'alt'));
     }
     add(el('h2', '', 'Online now'));
     const others = Net.online.filter(o => !Net.friends[o.key]);
-    if (!others.length) note('Nobody else is here right now. Share the game, then have them open it.');
-    for (const o of others) row('🟢 ' + o.name, btn('ADD FRIEND', () => Net.addFriend(o.key, o.name)));
+    if (!others.length) note('Nobody new is here right now.');
+    for (const o of others) row('🟢 ' + o.name, ...(o.key ? [btn('ADD FRIEND', () => Net.addFriend(o.key, o.name))] : []));
   } else if (tab === 'locker') {
     note('Outfit colour');
     const sw = el('div', 'grid');

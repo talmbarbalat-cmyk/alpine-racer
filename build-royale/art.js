@@ -252,10 +252,12 @@ charMat.onBeforeCompile = shader => {
     gl_FragColor.rgb += (diffuseColor.rgb * 0.9 + vec3(0.12, 0.16, 0.24)) * rim;
     #include <tonemapping_fragment>`);
 };
+const bodyCache = {};
 function characterModel(color, i) {
   const skin = SKINS[i % SKINS.length], lip = shade(skin, 0.72), hair = HAIR[(i * 5 + 1) % HAIR.length], pants = [0x2f3d57, 0x46523a, 0x2c2c32, 0x6a543c][i % 4];
   const shirt = color, dark = shade(color, 0.55), vest = [0x33382f, 0x3b3430, 0x2b313a][i % 3], boot = 0x35271b, woman = i % 2 === 1;
-  const mesh = parts => shadowed(new THREE.Mesh(merge(parts), charMat));
+  let part = 0;
+  const mesh = parts => { const key = color + ':' + i + ':' + part++; return shadowed(new THREE.Mesh(bodyCache[key] || (bodyCache[key] = merge(parts)), charMat)); };
   const g = new THREE.Group(), legs = [], knees = [];
   for (const x of [-0.125, 0.125]) {
     const hip = new THREE.Group(), knee = new THREE.Group();
@@ -303,7 +305,7 @@ function characterModel(color, i) {
   if (i % 4 < 2) for (const k of [-1, 1]) body.push(orb(dark, k * 0.34 * w, 1.555, 0, 0.125, 0.07, 0.13, 0, 0, -k * 0.35), slab(bright, k * 0.36 * w, 1.6, 0, 0.09, 0.02, 0.1, 0, 0, -k * 0.35));
   body.push(slab(bright, -0.11 * w, 1.42, 0.2, 0.075, 0.075, 0.025, 0, 0, 0.78));
   g.add(mesh(body));
-  const skull = mesh(head); skull.geometry.translate(0, -1.66, 0); skull.position.y = 1.66; skull.scale.setScalar(1.16); g.add(skull);
+  const skull = mesh(head); if (!skull.geometry.userData.moved) { skull.geometry.translate(0, -1.66, 0); skull.geometry.userData.moved = true; } skull.position.y = 1.66; skull.scale.setScalar(1.16); g.add(skull);
   const arms = [-1, 1].map(s => {
     const arm = new THREE.Group(); arm.position.set(s * 0.35 * w, 1.49, 0);
     arm.add(mesh([orb(shirt, 0, 0, 0, 0.122, 0.13, 0.122), limb(shirt, 0, -0.29, 0, 0.074, 0.108), orb(dark, 0, -0.14, 0, 0.082, 0.03, 0.082), orb(shirt, 0, -0.29, 0, 0.064),
@@ -332,5 +334,5 @@ function makeSky() {
     }
   });
   tex.wrapT = THREE.ClampToEdgeWrapping;
-  return new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));
+  return new THREE.Mesh(new THREE.SphereGeometry(950, 32, 16), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));
 }

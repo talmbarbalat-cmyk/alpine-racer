@@ -1,6 +1,6 @@
 // World: scene, colliders, building pieces, raycasts, the storm.
 'use strict';
-const MAP = 150, CELL = 4, LVL = 3;
+const MAP = 300, CELL = 4, LVL = 3;
 let worldRng = Math.random;
 const rand = (a, b) => a + worldRng() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -11,8 +11,8 @@ renderer.outputEncoding = THREE.sRGBEncoding;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.9;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(lin(0xbcd8ee), 110, 330);
-const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 700);
+scene.fog = new THREE.Fog(lin(0xbcd8ee), 150, 440);
+const camera = new THREE.PerspectiveCamera(70, 1, 0.3, 1500);
 const sky = makeSky(); scene.add(sky);
 scene.add(new THREE.HemisphereLight(lin(0xcfe6ff), lin(0x6a5a3a), 0.8));
 const sun = new THREE.DirectionalLight(lin(0xffedc4), 1.5); scene.add(sun, sun.target);
@@ -210,40 +210,6 @@ function rayWorld(o, d, max) {
 
 // ---------- map generation ----------
 let chests = [];
-const TOWNS = [[0, 0], [-90, -80], [95, -70], [-80, 95], [85, 90]];
-function ground(w, d, x, y, z, color, tex) {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat(color, { tex })); m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); m.receiveShadow = true; worldGroup.add(m); return m;
-}
-function genWorld() {
-  if (worldGroup) scene.remove(worldGroup);
-  worldGroup = new THREE.Group(); scene.add(worldGroup);
-  grid = new Map(); solids = new Set(); pieces.clear(); chests = [];
-  ground(MAP * 2 + 6, MAP * 2 + 6, 0, 0, 0, 0xffffff, 'grass');
-  ground(MAP * 2 + 24, MAP * 2 + 24, 0, -0.35, 0, 0xe8d29a, 'dirt');
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.MeshStandardMaterial({ color: lin(0x2b86b8), roughness: 0.08, metalness: 0.5, normalMap: TEX.waves })); sea.rotation.x = -Math.PI / 2; sea.position.y = -0.8; worldGroup.add(sea);
-  // dirt roads from the middle town to the others, and a yard under each town
-  TOWNS.slice(1).forEach(([x, z], i) => { const m = ground(5, Math.hypot(x, z), x / 2, 0.015 + i * 0.002, z / 2, 0xb99a68, 'dirt'); m.rotation.z = Math.atan2(x, z); });
-  for (const [x, z] of TOWNS) ground(44, 40, x, 0.03, z, 0xc2ac7c, 'dirt');
-
-  for (const [tx, tz] of TOWNS) for (let i = 0; i < 4; i++) house(Math.round(tx / CELL) + (i % 2) * 6 - 4, Math.round(tz / CELL) + (i > 1 ? 2 : -4));
-  const free = (x, z) => ![...near(x, z, 3)].length && !TOWNS.some(([a, b]) => Math.abs(x - a) < 24 && Math.abs(z - b) < 22);
-  for (let i = 0; i < 280; i++) {
-    const x = rand(-MAP, MAP), z = rand(-MAP, MAP); if (!free(x, z)) continue;
-    const g = treeModel(); g.position.set(x, 0, z); worldGroup.add(g);
-    addSolid({ x0: x - 0.4, x1: x + 0.4, y0: 0, y1: 6, z0: z - 0.4, z1: z + 0.4, hp: 200, yields: 'wood', mesh: g });
-  }
-  for (let i = 0; i < 90; i++) {
-    const x = rand(-MAP, MAP), z = rand(-MAP, MAP), r = rand(1, 2.2); if (!free(x, z)) continue;
-    const m = rockModel(); m.scale.set(r, r * 0.8, r); m.position.set(x, r * 0.4, z); m.rotation.y = rand(0, 7); worldGroup.add(m);
-    addSolid({ x0: x - r * 0.75, x1: x + r * 0.75, y0: 0, y1: r * 1.1, z0: z - r * 0.75, z1: z + r * 0.75, hp: 250, yields: 'stone', mesh: m });
-  }
-  grassAt = '';
-  const flower = merge([[G.cyl, 0x5d8a30, at(0, 0.18, 0, 0.02, 0.36, 0.02)], [G.ball, 0xffffff, at(0, 0.38, 0, 0.09, 0.05, 0.09)], [G.ball, 0xffd020, at(0, 0.42, 0, 0.04, 0.04, 0.04)]]);
-  const flowers = new THREE.InstancedMesh(flower, vcMat(), 220);
-  for (let i = 0; i < 220; i++) { const x = rand(-MAP, MAP), z = rand(-MAP, MAP), k = rand(0.7, 1.4); flowers.setMatrixAt(i, at(x, 0, z, k, k, k)); }
-  flowers.frustumCulled = false; worldGroup.add(flowers);
-  for (let i = 0; i < 25; i++) { const x = rand(-MAP + 10, MAP - 10), z = rand(-MAP + 10, MAP - 10); if (free(x, z)) chest(x, z); }
-}
 // a 3x2 cell cottage: doors front and back, windows, pitched shingle roof, porch, chimney
 function house(cx, cz) {
   const stone = rand(0, 1) < 0.4, m = stone ? 'stone' : 'wood';
@@ -305,17 +271,19 @@ function swirlTexture() {
   }
   g.fillStyle = '#f4c979';
   for (let i = 0; i < 90; i++) { g.beginPath(); g.arc(rand(8, 504), rand(8, 504), rand(2, 7), 0, 7); g.fill(); } // peanut chunks
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(10, 1); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4;
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(20, 2); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4;
   return t;
 }
 const stormTex = swirlTexture();
-const stormMesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 90, 64, 1, true), new THREE.MeshBasicMaterial({ map: stormTex, side: THREE.DoubleSide, transparent: true, opacity: 0.72, depthWrite: false, fog: false, toneMapped: false }));
-stormMesh.position.y = 44; scene.add(stormMesh);
+const stormMesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 150, 96, 1, true), new THREE.MeshBasicMaterial({ map: stormTex, side: THREE.DoubleSide, transparent: true, opacity: 0.72, depthWrite: false, fog: false, toneMapped: false }));
+stormMesh.position.y = 72; scene.add(stormMesh);
 
 // [seconds waiting, seconds shrinking, next radius, damage per second]
-const PHASES = [[20, 40, 100, 1], [30, 35, 65, 2], [25, 30, 35, 4], [20, 25, 15, 6], [15, 25, 0, 10]];
+const BIG_STORM = [[45, 45, 200, 1], [30, 40, 120, 2], [30, 35, 65, 4], [25, 30, 28, 6], [20, 30, 0, 10]];
+const MINI_STORM = [[30, 30, 60, 2], [20, 25, 32, 4], [15, 20, 14, 6], [10, 20, 0, 10]];
+let PHASES = BIG_STORM;
 let storm;
-function resetStorm(rng) { storm = { x: 0, z: 0, r: 155, phase: -1, t: 0, dmg: 1, rng }; nextPhase(); }
+function resetStorm(rng) { storm = { x: 0, z: 0, r: 320, phase: -1, t: 0, dmg: 1, rng }; nextPhase(); }
 function nextPhase() {
   const s = storm; s.phase++; s.t = 0;
   const p = PHASES[s.phase]; if (!p) return;
