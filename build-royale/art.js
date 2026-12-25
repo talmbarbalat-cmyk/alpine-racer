@@ -42,17 +42,79 @@ const TEX = {
   leaf: canvasTex(128, (g, s) => { g.fillStyle = grey(190); g.fillRect(0, 0, s, s); for (let i = 0; i < 700; i++) { g.fillStyle = grey(rnd(130, 255) | 0); g.beginPath(); g.ellipse(rnd(0, s), rnd(0, s), rnd(2, 6), rnd(1, 3), rnd(0, 3), 0, 7); g.fill(); } }, 2),
 };
 
+// bumps in the texture become real surface relief
+function normalFrom(tex, strength) {
+  const src = tex.image, s = src.width, d = src.getContext('2d').getImageData(0, 0, s, s).data;
+  const c = document.createElement('canvas'); c.width = c.height = s;
+  const g = c.getContext('2d'), out = g.createImageData(s, s);
+  const h = (x, y) => d[(((y + s) % s) * s + ((x + s) % s)) * 4 + 1] / 255;
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const nx = (h(x - 1, y) - h(x + 1, y)) * strength, ny = (h(x, y + 1) - h(x, y - 1)) * strength, l = Math.hypot(nx, ny, 1), i = (y * s + x) * 4;
+    out.data[i] = (nx / l * 0.5 + 0.5) * 255; out.data[i + 1] = (ny / l * 0.5 + 0.5) * 255; out.data[i + 2] = (1 / l * 0.5 + 0.5) * 255; out.data[i + 3] = 255;
+  }
+  g.putImageData(out, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.copy(tex.repeat); t.anisotropy = 4;
+  return t;
+}
+const NORMALS = {};
+for (const k of ['plank', 'brick', 'shingle', 'grass', 'dirt']) NORMALS[k] = normalFrom(TEX[k], k === 'grass' || k === 'dirt' ? 1.5 : 3);
+TEX.waves = canvasTex(256, (g, s) => {
+  g.fillStyle = grey(128); g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 500; i++) { const x = rnd(20, s - 20), y = rnd(20, s - 20), r = rnd(6, 20); const q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, i % 2 ? 'rgba(255,255,255,.3)' : 'rgba(0,0,0,.3)'); q.addColorStop(1, 'rgba(128,128,128,0)'); g.fillStyle = q; g.fillRect(x - r, y - r, r * 2, r * 2); }
+});
+NORMALS.waves = TEX.waves = Object.assign(normalFrom(TEX.waves, 4), {}); TEX.waves.repeat.set(70, 70);
+
+// sway the upper part of a material in the wind
+const wind = { value: 0 };
+function windy(m, amount) {
+  m.onBeforeCompile = shader => {
+    shader.uniforms.wind = wind;
+    shader.vertexShader = 'uniform float wind;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        float phase = instanceMatrix[3].x + instanceMatrix[3].z;
+      #else
+        float phase = modelMatrix[3].x + modelMatrix[3].z;
+      #endif
+      float sway = sin(wind * 1.7 + phase * 0.35 + position.y) * ${amount.toFixed(3)} * position.y;
+      transformed.x += sway; transformed.z += sway * 0.6;`);
+  };
+  m.customProgramCacheKey = () => 'wind' + amount;
+  return m;
+}
+
+const leafCard = canvasTex(256, (g, s) => {
+  for (let i = 0; i < 150; i++) {
+    const a = rnd(0, 7), r = Math.sqrt(Math.random()) * s * 0.42, x = s / 2 + Math.cos(a) * r, y = s / 2 + Math.sin(a) * r, t = rnd(0, 7);
+    g.save(); g.translate(x, y); g.rotate(t);
+    g.fillStyle = grey(rnd(150, 255) | 0); g.beginPath(); g.ellipse(0, 0, rnd(13, 22), rnd(6, 10), 0, 0, 7); g.fill();
+    g.strokeStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.moveTo(-16, 0); g.lineTo(16, 0); g.stroke(); g.restore();
+  }
+});
+const leavesMat = windy(new THREE.MeshStandardMaterial({ map: leafCard, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.85 }), 0.012);
+const leavesDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leafCard, alphaTest: 0.5 });
+// many small leafy cards inside an egg shape, lit as one rounded crown
+function crown(list, color, n, cy, rx, ry, size, center) {
+  const plane = new THREE.PlaneGeometry(1, 1);
+  for (let i = 0; i < n; i++) {
+    const u = rnd(-1, 1), a = rnd(0, 7), r = Math.cbrt(Math.random()), q = Math.sqrt(1 - u * u) * r;
+    const p = new THREE.Vector3(Math.cos(a) * q * rx + center[0], u * r * ry + cy, Math.sin(a) * q * rx + center[1]), s = rnd(0.7, 1.3) * size;
+    const g = plane.clone().applyMatrix4(at(p.x, p.y, p.z, s, s, s, rnd(-0.7, 0.7), rnd(0, 7), rnd(-0.7, 0.7)));
+    const out = new THREE.Vector3(p.x - center[0], (p.y - cy) + ry * 0.3, p.z - center[1]).normalize();
+    for (let k = 0; k < g.attributes.normal.count; k++) g.attributes.normal.setXYZ(k, out.x, out.y, out.z);
+    list.push([g, color[i % color.length], new THREE.Matrix4()]);
+  }
+}
+
 const mats = {};
 function mat(color, opts) {
   opts = opts || {};
   const key = color + '|' + (opts.tex || '') + '|' + (opts.vc ? 1 : 0) + '|' + (opts.rough || '') + (opts.metal || '');
   if (mats[key]) return mats[key];
-  const m = new THREE.MeshStandardMaterial({ color: lin(color), roughness: opts.rough || 0.9, metalness: opts.metal || 0, vertexColors: !!opts.vc });
-  if (opts.tex) { m.map = TEX[opts.tex]; m.bumpMap = TEX[opts.tex]; m.bumpScale = 0.04; }
+  const m = new THREE.MeshStandardMaterial({ color: lin(color), envMapIntensity: 0.6, roughness: opts.rough || 0.85, metalness: opts.metal || 0, vertexColors: !!opts.vc });
+  if (opts.tex) { m.map = TEX[opts.tex]; m.normalMap = NORMALS[opts.tex]; }
   return mats[key] = m;
 }
 const vcMat = () => mat(0xffffff, { vc: true, rough: 0.8 });
-const leafMat = () => mat(0xffffff, { vc: true, tex: 'leaf' });
 
 // merge [geometry, colour, matrix] parts into one vertex-coloured geometry (one draw call)
 function merge(parts) {
@@ -70,8 +132,8 @@ function merge(parts) {
 }
 const at = (x, y, z, sx, sy, sz, rx, ry, rz) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0)), new THREE.Vector3(sx === undefined ? 1 : sx, sy === undefined ? 1 : sy, sz === undefined ? 1 : sz));
 const G = {
-  box: new THREE.BoxGeometry(1, 1, 1), ball: new THREE.SphereGeometry(1, 12, 9), blob: new THREE.IcosahedronGeometry(1, 1),
-  cyl: new THREE.CylinderGeometry(1, 1, 1, 9), trunk: new THREE.CylinderGeometry(0.6, 1, 1, 9), cone: new THREE.ConeGeometry(1, 1, 11),
+  box: new THREE.BoxGeometry(1, 1, 1), ball: new THREE.SphereGeometry(1, 20, 14), blob: new THREE.IcosahedronGeometry(1, 1),
+  cyl: new THREE.CylinderGeometry(1, 1, 1, 18), trunk: new THREE.CylinderGeometry(0.6, 1, 1, 9), cone: new THREE.ConeGeometry(1, 1, 11),
 };
 function shadowed(m) { m.castShadow = m.receiveShadow = true; return m; }
 
@@ -86,18 +148,22 @@ function jitter(geo, amt) {
 }
 const TREES = [0, 1, 2, 3].map(v => {
   const trunk = [[G.trunk, 0x7a5030, at(0, 2, 0, 0.42, 4, 0.42)]], leaves = [];
-  if (v < 2) { // pine: ragged stacked tiers
-    for (let k = 0; k < 6; k++) leaves.push([jitter(G.cone, 0.14), [0x2e6b38, 0x3b7f3e][(k + v) % 2], at(0, 2.6 + k * 0.82, 0, 2.6 - k * 0.34, 1.9, 2.6 - k * 0.34, 0, k * 1.3, 0)]);
-  } else { // broadleaf: clumped canopy with a few branches
-    const hue = v === 2 ? [0x4f8f32, 0x67a83c, 0x7dbb45] : [0x3f8a3a, 0x5a9e3a, 0x94b840];
-    for (const a of [0.5, 2.6, 4.7]) trunk.push([G.trunk, 0x7a5030, at(Math.cos(a) * 0.7, 3.8, Math.sin(a) * 0.7, 0.18, 2, 0.18, Math.sin(a) * 0.7, 0, -Math.cos(a) * 0.7)]);
-    for (let k = 0; k < 11; k++) { const a = k * 2.4, r = k ? rnd(0.8, 1.9) : 0, s = rnd(1, 1.6); leaves.push([jitter(G.blob, 0.22), hue[k % 3], at(Math.cos(a) * r, 4.9 + rnd(-0.6, 1.3) + (k ? 0 : 1.2), Math.sin(a) * r, s, s * 0.85, s)]); }
+  if (v < 2) { // pine: narrowing tiers of needle clusters
+    for (let k = 0; k < 7; k++) crown(leaves, [0x2f6d3a, 0x3f8446, 0x26592f], 34 - k * 3, 2.3 + k * 0.8, 2.3 - k * 0.3, 0.45, 1.25 - k * 0.09, [0, 0]);
+  } else { // broadleaf
+    const hue = v === 2 ? [0x5b9c34, 0x74b541, 0x8fc94a] : [0x468f38, 0x65a83f, 0xa3bd45];
+    for (const a of [0.5, 2.6, 4.7]) {
+      trunk.push([G.trunk, 0x7a5030, at(Math.cos(a) * 0.7, 3.8, Math.sin(a) * 0.7, 0.18, 2, 0.18, Math.sin(a) * 0.7, 0, -Math.cos(a) * 0.7)]);
+      crown(leaves, hue, 42, 4.9, 1.5, 1.3, 1.15, [Math.cos(a) * 1.2, Math.sin(a) * 1.2]);
+    }
+    crown(leaves, hue, 55, 6, 1.7, 1.4, 1.2, [0, 0]);
   }
   return [merge(trunk), merge(leaves)];
 });
 function treeModel() {
   const [t, l] = TREES[Math.random() * TREES.length | 0], g = new THREE.Group(), s = rnd(0.85, 1.25);
-  g.add(shadowed(new THREE.Mesh(t, vcMat())), shadowed(new THREE.Mesh(l, leafMat())));
+  const foliage = shadowed(new THREE.Mesh(l, leavesMat)); foliage.customDepthMaterial = leavesDepth;
+  g.add(shadowed(new THREE.Mesh(t, vcMat())), foliage);
   g.scale.setScalar(s); g.rotation.y = rnd(0, 7);
   return g;
 }
@@ -157,7 +223,7 @@ function characterModel(color, i) {
   const glider = new THREE.Group();
   glider.add(mesh([-2, -1, 0, 1, 2].map(k => [G.box, k % 2 ? 0xffffff : color, at(k * 0.62, -k * k * 0.09, 0, 0.66, 0.07, 1.3, 0, 0, -k * 0.16)]).concat([[G.cyl, 0x333333, at(-0.5, -0.5, 0, 0.02, 1.1, 0.02, 0, 0, -0.5)], [G.cyl, 0x333333, at(0.5, -0.5, 0, 0.02, 1.1, 0.02, 0, 0, 0.5)]])));
   glider.position.y = 3.2; g.add(glider);
-  scene.add(g);
+  g.rotation.order = 'YXZ'; scene.add(g);
   return { g, legs, knees, arms, hand, glider };
 }
 

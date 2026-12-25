@@ -9,7 +9,9 @@
 *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html,body{width:100%;height:100%;overflow:hidden;background:#111;font-family:system-ui,sans-serif;color:#fff;touch-action:none}
 canvas{display:block}
-#c3{position:fixed;inset:0;width:100%;height:100%}
+#c3{position:fixed;inset:0;width:100%;height:100%;filter:saturate(1.15) contrast(1.06)}
+#vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(transparent 62%,#0006)}
+#scope{inset:0;opacity:0;background:radial-gradient(circle,transparent 30vmin,#000 31vmin)}
 #hud{position:fixed;inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);pointer-events:none;text-shadow:0 1px 3px #000;display:none}
 #hud>*{position:absolute}
 #map{right:8px;top:8px;width:120px;height:120px;border:2px solid #fff9;border-radius:8px;pointer-events:auto}
@@ -47,8 +49,9 @@ button{font:800 18px system-ui;padding:12px 30px;border:0;border-radius:10px;bac
 </head>
 <body>
 <canvas id="c3"></canvas>
+<div id="vig"></div>
 <div id="hud">
-  <div id="goo"></div><div id="hurt"></div>
+  <div id="scope"></div>  <div id="goo"></div><div id="hurt"></div>
   <canvas id="map" width="320" height="320"></canvas>
   <div id="info"></div><div id="feed"></div><div id="msg"></div><div id="cross">+</div>
   <div id="bars"><div class="bar"><i id="sh" style="background:#2b8cff"></i><span id="sht"></span></div><div class="bar"><i id="hp" style="background:#2fbf4a"></i><span id="hpt"></span></div></div>
@@ -62,12 +65,13 @@ button{font:800 18px system-ui;padding:12px 30px;border:0;border-radius:10px;bac
   <p>23 AI rivals. Drop in, loot, harvest, build. Outlast the <b>Nutella &amp; peanut butter storm</b>. Last one standing wins.</p>
   <div class="pick" id="diff"><button data-d="0" class="on">Chill</button><button data-d="1">Normal</button><button data-d="2">Sweaty</button></div>
   <button id="play">DROP IN</button>
-  <p><b>Touch:</b> left thumb moves, drag right side to aim. Put the crosshair on a rival and you shoot automatically. Walk into chests to open them.<br><b>Keyboard:</b> WASD, mouse, click, Space, 1-5 weapons, Q wall, Z floor, X ramp, G material, E open, H heal, M map.</p>
+  <p><b>Touch:</b> left thumb moves, drag right side to aim. Put the crosshair on a rival and you shoot automatically. Walk into chests to open them. AIM zooms in; push the stick fully up to sprint, then tap SLIDE.<br><b>Keyboard:</b> WASD, mouse, click, right-click aim, Shift sprint, C crouch/slide, Space, 1-5 weapons, Q wall, Z floor, X ramp, G material, E open, H heal, M map.</p>
   <p id="stats"></p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="art.js"></script>
 <script src="world.js"></script>
+<script src="fx.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

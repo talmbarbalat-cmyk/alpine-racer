@@ -30,14 +30,14 @@ function makeActor(name, bot, i) {
   const a = {
     name, bot, lastHit: -99, pos: new THREE.Vector3(x, bot ? rand(35, 60) : 55, z), vy: 0, yaw: rand(0, 7), pitch: 0, ground: false, drop: true,
     hp: 100, shield: bot ? 0 : 50, alive: true, kills: 0, inv: bot ? ['pick'] : ['pick', 'rifle'], sel: bot ? 0 : 1, ammo: bot ? {} : { rifle: 30 }, wood: bot ? 60 : 150, stone: bot ? 0 : 50, mat: 'wood',
-    potions: 0, cool: 0, reload: 0, heal: 0, walk: 0,
+    potions: 0, crouch: false, sprint: false, ads: false, slide: 0, slideCool: 0, sx: 0, sz: 0, cool: 0, reload: 0, heal: 0, walk: 0,
     ai: { think: rand(0, 0.3), goal: null, target: null, seen: 0, strafe: 1, buildCool: 0, stuck: 0 },
     ...characterModel(bot ? new THREE.Color().setHSL(i / 23, 0.6, 0.45).getHex() : 0xe8a820, i),
   };
   return a;
 }
 const weapon = a => WEAPONS[a.inv[a.sel]];
-const eye = a => new THREE.Vector3(a.pos.x, a.pos.y + 1.55, a.pos.z);
+const eye = a => new THREE.Vector3(a.pos.x, a.pos.y + (a.crouch ? 1.05 : 1.55), a.pos.z);
 const dirOf = (yaw, pitch) => new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
 
 function hurt(a, dmg, by) {
@@ -107,7 +107,7 @@ function fire(a, origin, dir) {
   if (w.mag) a.ammo[id]--;
   beep(w.mag ? (id === 'shotgun' ? 180 : id === 'sniper' ? 100 : 380) : 90, 0.09, loud(a.pos));
   for (let p = 0; p < (w.pellets || 1); p++) {
-    const d = dir.clone().add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(w.spread)).normalize();
+    const d = dir.clone().add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(w.spread * (a.ads ? 0.35 : a.crouch ? 0.65 : 1))).normalize();
     // the player's ray starts at the camera, so measure range from the character
     const back = Math.max(0, eye(a).sub(origin).dot(d));
     const o = origin.clone().addScaledVector(d, back);
@@ -115,11 +115,15 @@ function fire(a, origin, dir) {
     let best = world.t, victim = null, head = false;
     for (const b of actors) {
       if (b === a || !b.alive) continue;
-      const q = b.pos, t = rayBox(o, d, q.x - 0.5, q.y, q.z - 0.5, q.x + 0.5, q.y + 2.05, q.z + 0.5);
-      if (t !== null && t < best) { best = t; victim = b; head = o.y + d.y * t > q.y + 1.5; }
+      const q = b.pos, t = rayBox(o, d, q.x - 0.5, q.y, q.z - 0.5, q.x + 0.5, q.y + (b.crouch ? 1.45 : 2.05), q.z + 0.5);
+      if (t !== null && t < best) { best = t; victim = b; head = o.y + d.y * t > q.y + (b.crouch ? 1 : 1.5); }
     }
     const end = o.clone().addScaledVector(d, best);
-    if (w.mag) tracer(new THREE.Vector3(a.pos.x, a.pos.y + 1.2, a.pos.z), end, a === me ? 0xfff2a0 : 0xff8a50);
+    if (w.mag) {
+      const muzzle = new THREE.Vector3(a.pos.x, a.pos.y + (a.crouch ? 0.85 : 1.25), a.pos.z).addScaledVector(dir, 1.1);
+      tracer(muzzle, end, a === me ? 0xfff2a0 : 0xff8a50); if (!p) flash(muzzle);
+    }
+    if (victim) burst(end, 0x8fe8ff, 4, 3, 0.07); else if (w.mag && best < w.range) burst(end, world.s ? 0xc9a070 : 0x8a7a50, 3, 2.5, 0.07);
     if (victim) {
       hurt(victim, w.dmg * (head && w.mag ? 1.6 : 1) * (a.bot ? DIFF[difficulty].dmg : 1), a);
       if (a === me) { say(head && w.mag ? '✱ HEADSHOT' : '✱', 0.35); beep(1200, 0.05, 0.08, 'sine'); }
@@ -263,28 +267,40 @@ function botUpdate(a, dt) {
 // ---------- controls ----------
 const keys = {}, touch = { x: 0, y: 0, fire: false };
 let isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0, mouseDown = false, bigMap = false;
-function look(dx, dy, k) { if (!me) return; me.yaw -= dx * k; me.pitch = clamp(me.pitch - dy * k, -1.2, 1.2); }
-function select(i) { if (me && me.alive && i < me.inv.length) { me.sel = i; me.reload = 0; me.heal = 0; } }
+function look(dx, dy, k) { if (!me) return; k *= camera.fov / 70; me.yaw -= dx * k; me.pitch = clamp(me.pitch - dy * k, -1.2, 1.2); }
+function select(i) { if (me && me.alive && i < me.inv.length) { me.sel = i; me.reload = 0; me.heal = 0; if (!i) me.ads = false; } }
+let sprintLock = false;
+// crouch while still; slide if already running
+function crouch() {
+  if (!me || !me.alive || me.drop) return;
+  if (me.sprint && me.ground && me.slideCool <= 0) {
+    me.slide = 0.8; me.slideCool = 1.4; me.crouch = true; me.sprint = false; me.sx = Math.sin(me.yaw); me.sz = Math.cos(me.yaw);
+    beep(160, 0.4, 0.05, 'sawtooth');
+  } else { me.crouch = !me.crouch; me.slide = 0; }
+}
+function aim(on) { if (!me || !me.alive || me.drop) return; if (on && !me.sel && me.inv.length > 1) me.sel = 1; me.ads = on && me.sel > 0; }
 function interact() {
   if (!me || !me.alive) return;
   const c = chests.find(c => !c.open && Math.hypot(c.x - me.pos.x, c.z - me.pos.z) < 3 && me.pos.y < 2);
   if (c) openChest(c, me);
 }
-const jump = () => { if (me && me.alive && me.ground) me.vy = 8.5; };
+const jump = () => { if (me && me.alive && me.ground) { me.vy = 8.5; me.slide = 0; me.crouch = false; } };
 function swapMat() { me.mat = me.mat === 'wood' ? 'stone' : 'wood'; say('Building with ' + me.mat); }
 const toggleMap = () => { bigMap = !bigMap; $('map').classList.toggle('big', bigMap); };
-const ACTIONS = { KeyQ: () => build(me, 'wall'), KeyZ: () => build(me, 'floor'), KeyX: () => build(me, 'ramp'), KeyG: swapMat, KeyE: interact, KeyF: () => select(0), KeyH: () => usePotion(me), KeyR: () => startReload(me), KeyM: toggleMap, Space: jump };
+const ACTIONS = { KeyQ: () => build(me, 'wall'), KeyZ: () => build(me, 'floor'), KeyX: () => build(me, 'ramp'), KeyG: swapMat, KeyE: interact, KeyF: () => select(0), KeyH: () => usePotion(me), KeyR: () => startReload(me), KeyM: toggleMap, KeyC: crouch, KeyV: () => aim(!me.ads), Space: jump };
 addEventListener('keydown', e => {
   keys[e.code] = true;
   if (!running) return;
   if (e.code.startsWith('Digit')) select(+e.code[5] - 1);
-  else if (ACTIONS[e.code]) { e.preventDefault(); ACTIONS[e.code](); }
+  else if (ACTIONS[e.code] && !e.repeat) { e.preventDefault(); ACTIONS[e.code](); }
 });
 addEventListener('keyup', e => keys[e.code] = false);
 addEventListener('blur', () => { mouseDown = false; for (const k in keys) keys[k] = false; });
 const cv = $('c3');
-cv.addEventListener('mousedown', () => { if (isTouch) return; mouseDown = true; if (!document.pointerLockElement) { try { const p = cv.requestPointerLock(); if (p) p.catch(() => {}); } catch (e) {} } });
-addEventListener('mouseup', () => mouseDown = false);
+cv.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('mouseup', e => { if (e.button === 2) aim(false); });
+cv.addEventListener('mousedown', e => { if (isTouch) return; if (e.button === 2) return aim(true); mouseDown = true; if (!document.pointerLockElement) { try { const p = cv.requestPointerLock(); if (p) p.catch(() => {}); } catch (e) {} } });
+addEventListener('mouseup', e => { if (e.button === 0) mouseDown = false; });
 addEventListener('mousemove', e => { if (!isTouch && running && (document.pointerLockElement || mouseDown)) look(e.movementX, e.movementY, 0.0026); });
 $('map').addEventListener('pointerdown', toggleMap);
 
@@ -335,6 +351,9 @@ button('bWall', '🧱', 'WALL', R(20, 214), () => build(me, 'wall'));
 button('bRamp', '📐', 'RAMP', R(88, 180), () => build(me, 'ramp'));
 button('bFloor', '⬜', 'FLOOR', R(156, 148), () => build(me, 'floor'));
 button('bMat', '🪵', 'MATERIAL', R(180, 76), swapMat);
+button('bAim', '🎯', 'AIM', R(110, 250), () => aim(!me.ads));
+button('bCrouch', '⤓', 'SLIDE', R(228, 112), crouch);
+button('bSprint', '🏃', 'SPRINT', L(80, 170), () => { sprintLock = !sprintLock; me.crouch = false; me.ads = false; });
 button('bHeal', '🧪', 'HEAL', L(12, 170), () => usePotion(me));
 
 // ---------- HUD ----------
@@ -355,6 +374,7 @@ function drawMap() {
 }
 let slotKey = '';
 function hud() {
+  $('bAim').classList.toggle('on', me.ads); $('bSprint').classList.toggle('on', me.sprint); $('bCrouch').classList.toggle('on', me.crouch);
   $('hp').style.width = me.hp + '%'; $('sh').style.width = me.shield + '%';
   $('hpt').textContent = '❤ ' + Math.ceil(me.hp); $('sht').textContent = '🛡 ' + Math.ceil(me.shield);
   const p = PHASES[storm.phase];
@@ -375,24 +395,34 @@ function hud() {
 }
 
 // ---------- animation ----------
-function animate(a, speed) {
+function animate(a, dt) {
   a.g.position.copy(a.pos); a.g.rotation.y = a.yaw;
-  const id = a.inv[a.sel], sw = Math.sin(a.walk), air = !a.ground;
+  const id = a.inv[a.sel], sw = Math.sin(a.walk), air = !a.ground, sliding = a.slide > 0;
   if (a.held !== id) { a.held = id; a.hand.clear(); a.hand.add(gunModel(id)); }
+  // ease between standing, crouching and sliding
+  const ease = Math.min(1, dt * 14);
+  a.cr = (a.cr || 0) + ((a.crouch && !sliding ? 1 : 0) - (a.cr || 0)) * ease;
+  a.sl = (a.sl || 0) + ((sliding ? 1 : 0) - (a.sl || 0)) * ease;
+  a.lean = (a.lean || 0) + ((a.sprint ? 0.22 : 0) - (a.lean || 0)) * ease;
+  a.g.position.y -= a.cr * 0.32 + a.sl * 0.55;
+  a.g.rotation.x = a.lean - a.sl * 0.65;
+  const stride = a.sprint ? 1.1 : 0.75;
   for (let i = 0; i < 2; i++) {
     const s = i ? -sw : sw;
-    a.legs[i].rotation.x = air ? (i ? 0.25 : -0.6) : s * 0.75;
-    a.knees[i].rotation.x = air ? 0.9 : a.walk ? Math.max(0, -Math.cos(a.walk) * (i ? -1 : 1)) * 1.1 : 0;
+    let hip = air ? (i ? 0.25 : -0.6) : s * stride, knee = air ? 0.9 : a.walk ? Math.max(0, -Math.cos(a.walk) * (i ? -1 : 1)) * 1.4 * stride : 0;
+    hip += (-1 + s * 0.3 - hip) * a.cr; knee += (1.7 - knee) * a.cr;
+    hip += ((i ? -0.45 : -0.95) - hip) * a.sl; knee += ((i ? 1.3 : 0.15) - knee) * a.sl;
+    a.legs[i].rotation.x = hip; a.knees[i].rotation.x = knee;
   }
   if (a.drop) { a.arms[0].rotation.set(0, 0, -2.6); a.arms[1].rotation.set(0, 0, 2.6); }
   else if (id === 'pick') {
-    const chop = a.cool > 0 ? -2.4 + (1 - a.cool / WEAPONS.pick.rate) * 2 : -0.3 - sw * 0.4;
-    a.arms[0].rotation.set(sw * 0.6, 0, -0.08); a.arms[1].rotation.set(chop, 0, 0.08);
-    a.hand.position.set(0.39, 1.5 - Math.cos(chop) * 0.6, -Math.sin(chop) * 0.6); a.hand.rotation.x = chop + 0.9;
-  } else { // both hands on the gun
-    const kick = a.cool > 0 ? Math.min(a.cool, 0.1) : 0;
-    a.arms[0].rotation.set(-1.25 - a.pitch * 0.6, 0, 0.85); a.arms[1].rotation.set(-0.8 - a.pitch * 0.6, 0, -0.15);
-    a.hand.position.set(0.22, 1.24 + Math.abs(sw) * 0.02, 0.34 - kick); a.hand.rotation.x = -a.pitch;
+    const chop = a.cool > 0 ? -2.4 + (1 - a.cool / WEAPONS.pick.rate) * 2 : -0.3 - sw * (a.sprint ? 1 : 0.4);
+    a.arms[0].rotation.set(sw * stride, 0, -0.08); a.arms[1].rotation.set(chop, 0, 0.08);
+    a.hand.position.set(0.39, 1.5 - Math.cos(chop) * 0.6, -Math.sin(chop) * 0.6); a.hand.rotation.set(chop + 0.9, 0, 0);
+  } else { // both hands on the gun; raised to the eye when aiming
+    const kick = a.cool > 0 ? Math.min(a.cool, 0.1) : 0, up = a.ads ? 0.3 : 0, run = a.sprint ? 1 : 0;
+    a.arms[0].rotation.set(-1.25 - up - a.pitch * 0.6 + run * 0.5, 0, 0.85); a.arms[1].rotation.set(-0.8 - up * 1.4 - a.pitch * 0.6 + run * 0.3, 0, -0.15);
+    a.hand.position.set(0.22 - up * 0.3, 1.24 + up * 0.65 + Math.abs(sw) * 0.04, 0.34 - kick); a.hand.rotation.set(-a.pitch + run * 0.35, -run * 0.5, 0);
   }
   a.hand.visible = !a.drop; a.glider.visible = a.drop;
 }
@@ -407,11 +437,27 @@ function update(dt) {
     if (a.reload > 0 && (a.reload -= dt) <= 0) a.ammo[a.inv[a.sel]] = weapon(a).mag;
     if (a.heal > 0 && (a.heal -= dt) <= 0) { a.potions--; if (a.hp < 100) a.hp = Math.min(100, a.hp + 50); else a.shield = Math.min(100, a.shield + 50); }
     let vx = 0, vz = 0;
-    if (a.bot) [vx, vz] = botUpdate(a, dt);
+    a.slideCool -= dt;
+    if (a.bot) {
+      [vx, vz] = botUpdate(a, dt);
+      const t = a.ai.target;
+      a.crouch = !!t && a.ai.seen > 0.5 && a.pos.distanceTo(t.pos) > 25;
+      a.sprint = !t && !!a.ai.goal && a.ai.goal.why === 'zone';
+      const k = a.sprint ? 1.3 : a.crouch ? 0.55 : 1; vx *= k; vz *= k;
+    }
     else {
       const f = clamp((keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) - touch.y, -1, 1), s = clamp((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + touch.x, -1, 1);
       const sy = Math.sin(a.yaw), cy = Math.cos(a.yaw), n = Math.max(1, Math.hypot(f, s));
       vx = (sy * f - cy * s) / n * 6.8; vz = (cy * f + sy * s) / n * 6.8;
+      const moving = Math.hypot(f, s) > 0.1;
+      // sprint: Shift, the sprint button, or push the thumb stick all the way up
+      a.sprint = moving && f > 0.3 && !a.ads && !a.crouch && (keys.ShiftLeft || keys.ShiftRight || sprintLock || touch.y < -0.93);
+      if (!moving) sprintLock = false;
+      const pace = a.sprint ? 1.5 : a.ads ? 0.55 : a.crouch ? 0.5 : 1; vx *= pace; vz *= pace;
+      if (a.slide > 0) { // keep the momentum, fading out
+        a.slide -= dt; const k = 7 + a.slide * 9; vx = a.sx * k; vz = a.sz * k;
+        if (a.slide <= 0) a.crouch = false;
+      }
       aimed = aimAssist();
       // touch screens fire by themselves once the crosshair is on a rival
       if ((mouseDown || touch.fire || keys.KeyK || (isTouch && aimed)) && !bigMap) {
@@ -428,17 +474,23 @@ function update(dt) {
     if (inStorm(a.pos)) { a.stormT = (a.stormT || 0) + dt; if (a.stormT >= 1) { a.stormT = 0; hurt(a, storm.dmg); if (!a.alive) continue; } }
     for (let i = items.length - 1; i >= 0; i--) { const it = items[i]; if (Math.hypot(it.x - a.pos.x, it.z - a.pos.z) < 1.4 && Math.abs(it.y - a.pos.y) < 1.5) pickup(a, it); }
     if (Math.hypot(vx, vz) > 0.5 && a.ground) a.walk += dt * 11; else a.walk = 0;
-    animate(a, Math.hypot(vx, vz));
+    animate(a, dt);
   }
   for (const it of items) { it.mesh.rotation.y += dt * 2; }
   for (let i = fx.length - 1; i >= 0; i--) if ((fx[i].t -= dt) <= 0) { scene.remove(fx[i].l); fx[i].l.geometry.dispose(); fx[i].l.material.dispose(); fx.splice(i, 1); }
 }
+let zoom = 0;
 function updateCamera() {
   let v = me.alive ? me : spectate;
   if (!me.alive && (!v || !v.alive)) v = spectate = actors.find(a => a.alive) || me;
   const pitch = v.pitch, d = dirOf(v.yaw, pitch), right = new THREE.Vector3(-Math.cos(v.yaw), 0, Math.sin(v.yaw));
-  const head = new THREE.Vector3(v.pos.x, v.pos.y + 1.9, v.pos.z);
-  const want = head.clone().addScaledVector(d, -4.5).addScaledVector(right, 0.9);
+  const head = new THREE.Vector3(v.pos.x, v.pos.y + (v.crouch ? 1.35 : 1.9), v.pos.z);
+  const scoped = v.ads && v.inv[v.sel] === 'sniper';
+  zoom += ((v.ads ? 1 : 0) - zoom) * 0.25;
+  const want = head.clone().addScaledVector(d, scoped ? 0.3 : -4.5 + zoom * 1.8).addScaledVector(right, scoped ? 0 : 0.9 + zoom * 0.45);
+  const fov = v.ads ? (scoped ? 22 : 48) : v.sprint || v.slide > 0 ? 78 : 70;
+  if (Math.abs(camera.fov - fov) > 0.1) { camera.fov += (fov - camera.fov) * 0.25; camera.updateProjectionMatrix(); }
+  $('scope').style.opacity = scoped ? 1 : 0; v.g.visible = !scoped;
   if (want.y < 0.3) want.y = 0.3;
   const back = want.sub(head), len = back.length(); back.normalize();
   const hit = rayWorld(head, back, len);
@@ -448,7 +500,7 @@ function updateCamera() {
   stormMesh.material.opacity = inStorm(camera.position) ? 0.45 : 0.72;
 }
 function step(dt) {
-  update(dt); updateCamera();
+  update(dt); updateCamera(); updateScenery(dt);
   $('cross').style.color = aimed ? '#ff4030' : '#fff';
   msgT -= dt; if (msgT <= 0) {
     const chestNear = me.alive && chests.some(c => !c.open && Math.hypot(c.x - me.pos.x, c.z - me.pos.z) < 3);
@@ -460,7 +512,8 @@ function step(dt) {
 let last = 0, hudT = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const ms = now - last, dt = Math.min(0.05, ms / 1000); last = now;
+  if (running && ms < 250) autoQuality(ms);
   if (running) { step(dt); if ((hudT -= dt) <= 0) { hudT = 0.1; hud(); } }
   renderer.render(scene, camera);
 }

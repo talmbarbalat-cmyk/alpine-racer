@@ -52,7 +52,9 @@ function removeSolid(s) {
 function damageSolid(s, dmg) {
   if (s.hp === undefined) return;
   s.hp -= dmg;
-  if (s.hp <= 0) { removeSolid(s); if (s.key) { pieces.delete(s.key); collapse(); } }
+  if (s.hp <= 0) {
+    burst(new THREE.Vector3((s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2, (s.z0 + s.z1) / 2), s.yields === 'stone' ? 0x9a9a96 : 0xb98a55, 18, 6, 0.22);
+    removeSolid(s); if (s.key) { pieces.delete(s.key); collapse(); } }
 }
 
 // ---------- building ----------
@@ -142,11 +144,12 @@ function rampY(s, x, z) {
 }
 
 // ---------- movement physics ----------
-const RAD = 0.45, HGT = 1.8, STEP = 0.7;
+const RAD = 0.45, STEP = 0.7;
 function moveBody(a, dx, dz, dt, gravity) {
   a.pos.x = clamp(a.pos.x + dx, -MAP, MAP); a.pos.z = clamp(a.pos.z + dz, -MAP, MAP);
   const p = a.pos, list = near(p.x, p.z, 2);
   a.blocked = null;
+  const HGT = a.crouch ? 1.2 : 1.8;
   for (const s of list) {
     if (s.type === 'ramp' || s.y1 <= p.y + STEP || s.y0 >= p.y + HGT) continue;
     const ox = Math.min(p.x + RAD - s.x0, s.x1 - (p.x - RAD)), oz = Math.min(p.z + RAD - s.z0, s.z1 - (p.z - RAD));
@@ -215,7 +218,7 @@ function genWorld() {
   grid = new Map(); solids = new Set(); pieces.clear(); chests = [];
   ground(MAP * 2 + 6, MAP * 2 + 6, 0, 0, 0, 0xffffff, 'grass');
   ground(MAP * 2 + 24, MAP * 2 + 24, 0, -0.35, 0, 0xe8d29a, 'dirt');
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), mat(0x2f8fc4, { rough: 0.15, metal: 0.4 })); sea.rotation.x = -Math.PI / 2; sea.position.y = -0.8; worldGroup.add(sea);
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.MeshStandardMaterial({ color: lin(0x2b86b8), roughness: 0.08, metalness: 0.5, normalMap: TEX.waves })); sea.rotation.x = -Math.PI / 2; sea.position.y = -0.8; worldGroup.add(sea);
   // dirt roads from the middle town to the others, and a yard under each town
   TOWNS.slice(1).forEach(([x, z], i) => { const m = ground(5, Math.hypot(x, z), x / 2, 0.015 + i * 0.002, z / 2, 0xb99a68, 'dirt'); m.rotation.z = Math.atan2(x, z); });
   for (const [x, z] of TOWNS) ground(44, 40, x, 0.03, z, 0xc2ac7c, 'dirt');
@@ -232,14 +235,11 @@ function genWorld() {
     const m = rockModel(); m.scale.set(r, r * 0.8, r); m.position.set(x, r * 0.4, z); m.rotation.y = rand(0, 7); worldGroup.add(m);
     addSolid({ x0: x - r * 0.75, x1: x + r * 0.75, y0: 0, y1: r * 1.1, z0: z - r * 0.75, z1: z + r * 0.75, hp: 250, yields: 'stone', mesh: m });
   }
-  // grass tufts and flowers (decoration only, one draw call)
-  const blade = merge([0, 1, 2, 3, 4].map(k => [G.cone, k % 2 ? 0x6ea63a : 0x8dbf48, at(rand(-0.18, 0.18), 0.2, rand(-0.18, 0.18), 0.05, rand(0.3, 0.55), 0.05, rand(-0.3, 0.3), 0, rand(-0.3, 0.3))]));
+  grassAt = '';
   const flower = merge([[G.cyl, 0x5d8a30, at(0, 0.18, 0, 0.02, 0.36, 0.02)], [G.ball, 0xffffff, at(0, 0.38, 0, 0.09, 0.05, 0.09)], [G.ball, 0xffd020, at(0, 0.42, 0, 0.04, 0.04, 0.04)]]);
-  for (const [geo, n] of [[blade, 2600], [flower, 320]]) {
-    const inst = new THREE.InstancedMesh(geo, vcMat(), n);
-    for (let i = 0; i < n; i++) { let x = rand(-MAP, MAP), z = rand(-MAP, MAP); if (TOWNS.some(([a, b]) => Math.abs(x - a) < 22 && Math.abs(z - b) < 20)) x = 9999; const k = rand(0.7, 1.4); inst.setMatrixAt(i, at(x, 0, z, k, k, k, 0, rand(0, 7), 0)); }
-    inst.receiveShadow = true; inst.frustumCulled = false; worldGroup.add(inst);
-  }
+  const flowers = new THREE.InstancedMesh(flower, vcMat(), 220);
+  for (let i = 0; i < 220; i++) { const x = rand(-MAP, MAP), z = rand(-MAP, MAP), k = rand(0.7, 1.4); flowers.setMatrixAt(i, at(x, 0, z, k, k, k)); }
+  flowers.frustumCulled = false; worldGroup.add(flowers);
   for (let i = 0; i < 25; i++) { const x = rand(-MAP + 10, MAP - 10), z = rand(-MAP + 10, MAP - 10); if (free(x, z)) chest(x, z); }
 }
 // a 3x2 cell cottage: doors front and back, windows, pitched shingle roof, porch, chimney
