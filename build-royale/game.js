@@ -22,6 +22,17 @@ function beep(freq, dur, vol, type) {
   g.gain.setValueAtTime(vol, ac.currentTime); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
   o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + dur);
 }
+let noise = null;
+function shot(id, vol) {
+  if (!ac || vol < 0.008) return;
+  if (!noise) { noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+  const [cut, len, boom] = { rifle: [2600, 0.18, 130], shotgun: [1500, 0.4, 80], smg: [3400, 0.11, 160], sniper: [1900, 0.65, 65] }[id];
+  const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), t = ac.currentTime;
+  src.buffer = noise; f.type = 'lowpass'; f.frequency.setValueAtTime(cut * 2, t); f.frequency.exponentialRampToValueAtTime(cut / 6, t + len);
+  g.gain.setValueAtTime(vol * 2.2, t); g.gain.exponentialRampToValueAtTime(0.001, t + len);
+  src.connect(f).connect(g).connect(ac.destination); src.start(t, Math.random() * 0.3); src.stop(t + len);
+  beep(boom, len * 0.6, vol * 1.3, 'sine');
+}
 const loud = p => me ? clamp(1 - me.pos.distanceTo(p) / 80, 0, 1) * 0.12 : 0;
 
 // ---------- actors ----------
@@ -105,7 +116,15 @@ function fire(a, origin, dir) {
   if (w.mag && !(a.ammo[id] > 0)) return startReload(a);
   a.cool = w.rate; a.heal = 0;
   if (w.mag) a.ammo[id]--;
-  beep(w.mag ? (id === 'shotgun' ? 180 : id === 'sniper' ? 100 : 380) : 90, 0.09, loud(a.pos));
+  if (w.mag) shot(id, loud(a.pos)); else beep(90, 0.09, loud(a.pos));
+  // where the muzzle and ejection port are in the world
+  let muzzle = null;
+  if (w.mag) {
+    const def = GUNDEF[id], out = z => { a.g.updateMatrixWorld(true); return a.hand.localToWorld(new THREE.Vector3(0, def.muzzle[0] * 1.15, z * 1.15)); };
+    muzzle = out(def.muzzle[1]); flash(muzzle);
+    casing(out(def.eject[1]), new THREE.Vector3(-Math.cos(a.yaw), 0, Math.sin(a.yaw)), id === 'shotgun');
+    if (a === me) recoil += { rifle: 0.01, smg: 0.006, shotgun: 0.045, sniper: 0.07 }[id] * (a.ads ? 0.6 : 1);
+  }
   for (let p = 0; p < (w.pellets || 1); p++) {
     const d = dir.clone().add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(w.spread * (a.ads ? 0.35 : a.crouch ? 0.65 : 1))).normalize();
     // the player's ray starts at the camera, so measure range from the character
@@ -119,10 +138,7 @@ function fire(a, origin, dir) {
       if (t !== null && t < best) { best = t; victim = b; head = o.y + d.y * t > q.y + (b.crouch ? 1 : 1.5); }
     }
     const end = o.clone().addScaledVector(d, best);
-    if (w.mag) {
-      const muzzle = new THREE.Vector3(a.pos.x, a.pos.y + (a.crouch ? 0.85 : 1.25), a.pos.z).addScaledVector(dir, 1.1);
-      tracer(muzzle, end, a === me ? 0xfff2a0 : 0xff8a50); if (!p) flash(muzzle);
-    }
+    if (w.mag) tracer(muzzle, end, a === me ? 0xfff2a0 : 0xff8a50);
     if (victim) burst(end, 0x8fe8ff, 4, 3, 0.07); else if (w.mag && best < w.range) burst(end, world.s ? 0xc9a070 : 0x8a7a50, 3, 2.5, 0.07);
     if (victim) {
       hurt(victim, w.dmg * (head && w.mag ? 1.6 : 1) * (a.bot ? DIFF[difficulty].dmg : 1), a);
@@ -269,7 +285,12 @@ const keys = {}, touch = { x: 0, y: 0, fire: false };
 let isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0, mouseDown = false, bigMap = false;
 function look(dx, dy, k) { if (!me) return; k *= camera.fov / 70; me.yaw -= dx * k; me.pitch = clamp(me.pitch - dy * k, -1.2, 1.2); }
 function select(i) { if (me && me.alive && i < me.inv.length) { me.sel = i; me.reload = 0; me.heal = 0; if (!i) me.ads = false; } }
-let sprintLock = false;
+let building = false;
+function setBuild(on) {
+  building = on; $('touch').classList.toggle('building', on); $('hud').classList.toggle('building', on);
+  if (on) { touch.fire = false; if (me) me.ads = false; }
+  $('bBuild').firstChild.textContent = on ? '✖' : '🔨'; $('bBuild').lastChild.textContent = on ? 'DONE' : 'BUILD';
+}
 // crouch while still; slide if already running
 function crouch() {
   if (!me || !me.alive || me.drop) return;
@@ -345,16 +366,21 @@ function button(id, icon, label, pos, down, up) {
 }
 const R = (r, b) => ({ right: `calc(${r}px + env(safe-area-inset-right))`, bottom: `calc(${b}px + env(safe-area-inset-bottom))` });
 const L = (l, b) => ({ left: `calc(${l}px + env(safe-area-inset-left))`, bottom: `calc(${b}px + env(safe-area-inset-bottom))` });
-button('bFire', '🔥', 'FIRE', { ...R(20, 120), width: '80px', height: '80px' }, () => touch.fire = true, () => touch.fire = false);
-button('bJump', '⤒', 'JUMP', R(112, 76), jump);
-button('bWall', '🧱', 'WALL', R(20, 214), () => build(me, 'wall'));
-button('bRamp', '📐', 'RAMP', R(88, 180), () => build(me, 'ramp'));
-button('bFloor', '⬜', 'FLOOR', R(156, 148), () => build(me, 'floor'));
-button('bMat', '🪵', 'MATERIAL', R(180, 76), swapMat);
-button('bAim', '🎯', 'AIM', R(110, 250), () => aim(!me.ads));
-button('bCrouch', '⤓', 'SLIDE', R(228, 112), crouch);
-button('bSprint', '🏃', 'SPRINT', L(80, 170), () => { sprintLock = !sprintLock; me.crouch = false; me.ads = false; });
-button('bHeal', '🧪', 'HEAL', L(12, 170), () => usePotion(me));
+const big = (pos, size) => ({ ...pos, width: size + 'px', height: size + 'px' });
+// fighting
+button('bFire', '🔥', 'FIRE', big(R(22, 96), 84), () => touch.fire = true, () => touch.fire = false);
+button('bAim', '🎯', 'AIM', R(34, 196), () => aim(!me.ads));
+button('bJump', '⤒', 'JUMP', R(122, 66), jump);
+button('bCrouch', '⤓', 'SLIDE', R(130, 144), crouch);
+button('bHeal', '🧪', 'HEAL', L(14, 180), () => usePotion(me));
+// building
+button('bWall', '🧱', 'WALL', big(R(22, 100), 80), () => build(me, 'wall'));
+button('bRamp', '📐', 'RAMP', big(R(116, 66), 72), () => build(me, 'ramp'));
+button('bFloor', '⬜', 'FLOOR', big(R(34, 194), 68), () => build(me, 'floor'));
+button('bMat', '🪵', 'WOOD', R(122, 154), swapMat);
+button('bBuild', '🔨', 'BUILD', R(210, 112), () => setBuild(!building));
+for (const id of ['bFire', 'bAim', 'bJump', 'bCrouch', 'bHeal']) $(id).classList.add('fight');
+for (const id of ['bWall', 'bRamp', 'bFloor', 'bMat']) $(id).classList.add('make');
 
 // ---------- HUD ----------
 const mapG = $('map').getContext('2d');
@@ -374,7 +400,9 @@ function drawMap() {
 }
 let slotKey = '';
 function hud() {
-  $('bAim').classList.toggle('on', me.ads); $('bSprint').classList.toggle('on', me.sprint); $('bCrouch').classList.toggle('on', me.crouch);
+  $('bAim').classList.toggle('on', me.ads); $('bCrouch').classList.toggle('on', me.crouch);
+  $('bHeal').classList.toggle('none', !(me.potions && (me.hp < 100 || me.shield < 100)));
+  $('bMat').firstChild.textContent = me.mat === 'wood' ? '🪵' : '🪨'; $('bMat').lastChild.textContent = me.mat.toUpperCase();
   $('hp').style.width = me.hp + '%'; $('sh').style.width = me.shield + '%';
   $('hpt').textContent = '❤ ' + Math.ceil(me.hp); $('sht').textContent = '🛡 ' + Math.ceil(me.shield);
   const p = PHASES[storm.phase];
@@ -417,12 +445,15 @@ function animate(a, dt) {
   if (a.drop) { a.arms[0].rotation.set(0, 0, -2.6); a.arms[1].rotation.set(0, 0, 2.6); }
   else if (id === 'pick') {
     const chop = a.cool > 0 ? -2.4 + (1 - a.cool / WEAPONS.pick.rate) * 2 : -0.3 - sw * (a.sprint ? 1 : 0.4);
-    a.arms[0].rotation.set(sw * stride, 0, -0.08); a.arms[1].rotation.set(chop, 0, 0.08);
-    a.hand.position.set(0.39, 1.5 - Math.cos(chop) * 0.6, -Math.sin(chop) * 0.6); a.hand.rotation.set(chop + 0.9, 0, 0);
+    a.arms[1].rotation.set(sw * stride, 0, 0.08); a.arms[0].rotation.set(chop, 0, -0.08);
+    a.hand.position.set(-0.31, 1.48 - Math.cos(chop) * 0.58, -Math.sin(chop) * 0.58); a.hand.rotation.set(chop + 0.9, 0, 0); a.hand.scale.setScalar(1);
   } else { // both hands on the gun; raised to the eye when aiming
-    const kick = a.cool > 0 ? Math.min(a.cool, 0.1) : 0, up = a.ads ? 0.3 : 0, run = a.sprint ? 1 : 0;
-    a.arms[0].rotation.set(-1.25 - up - a.pitch * 0.6 + run * 0.5, 0, 0.85); a.arms[1].rotation.set(-0.8 - up * 1.4 - a.pitch * 0.6 + run * 0.3, 0, -0.15);
-    a.hand.position.set(0.22 - up * 0.3, 1.24 + up * 0.65 + Math.abs(sw) * 0.04, 0.34 - kick); a.hand.rotation.set(-a.pitch + run * 0.35, -run * 0.5, 0);
+    const w = WEAPONS[id], kick = a.cool > 0 ? Math.max(0, a.cool - w.rate + 0.09) : 0, up = a.ads ? 0.3 : 0, run = a.sprint ? 1 : 0;
+    const re = a.reload > 0 ? Math.sin(Math.min(1, 1 - a.reload / w.reload) * Math.PI) : 0, rack = re * Math.sin(a.reload * 14);
+    a.arms[0].rotation.set(-0.75 - up * 1.2 - a.pitch * 0.6 + run * 0.3 + kick * 2, 0, 0.12);
+    a.arms[1].rotation.set(-1.3 - up * 0.7 - a.pitch * 0.6 + run * 0.5 + re * (0.6 + rack * 0.25), 0, -0.82 + re * 0.2);
+    a.hand.position.set(-0.24 + up * 0.14 + run * 0.08, 1.2 + up * 0.52 + Math.abs(sw) * 0.04 - re * 0.06, 0.32 - kick * 0.9);
+    a.hand.rotation.set(-a.pitch + run * 0.35 - kick * 1.6 - re * 0.5, run * 0.5, -re * 0.7); a.hand.scale.setScalar(1.15);
   }
   a.hand.visible = !a.drop; a.glider.visible = a.drop;
 }
@@ -450,9 +481,8 @@ function update(dt) {
       const sy = Math.sin(a.yaw), cy = Math.cos(a.yaw), n = Math.max(1, Math.hypot(f, s));
       vx = (sy * f - cy * s) / n * 6.8; vz = (cy * f + sy * s) / n * 6.8;
       const moving = Math.hypot(f, s) > 0.1;
-      // sprint: Shift, the sprint button, or push the thumb stick all the way up
-      a.sprint = moving && f > 0.3 && !a.ads && !a.crouch && (keys.ShiftLeft || keys.ShiftRight || sprintLock || touch.y < -0.93);
-      if (!moving) sprintLock = false;
+      // sprint: Shift, or push the thumb stick all the way up
+      a.sprint = moving && f > 0.3 && !a.ads && !a.crouch && (keys.ShiftLeft || keys.ShiftRight || touch.y < -0.93);
       const pace = a.sprint ? 1.5 : a.ads ? 0.55 : a.crouch ? 0.5 : 1; vx *= pace; vz *= pace;
       if (a.slide > 0) { // keep the momentum, fading out
         a.slide -= dt; const k = 7 + a.slide * 9; vx = a.sx * k; vz = a.sz * k;
@@ -460,7 +490,7 @@ function update(dt) {
       }
       aimed = aimAssist();
       // touch screens fire by themselves once the crosshair is on a rival
-      if ((mouseDown || touch.fire || keys.KeyK || (isTouch && aimed)) && !bigMap) {
+      if ((mouseDown || touch.fire || keys.KeyK || (isTouch && aimed && !building)) && !bigMap) {
         fire(a, camera.position.clone(), aimed || camera.getWorldDirection(new THREE.Vector3()));
       }
       assist(dt);
@@ -479,7 +509,7 @@ function update(dt) {
   for (const it of items) { it.mesh.rotation.y += dt * 2; }
   for (let i = fx.length - 1; i >= 0; i--) if ((fx[i].t -= dt) <= 0) { scene.remove(fx[i].l); fx[i].l.geometry.dispose(); fx[i].l.material.dispose(); fx.splice(i, 1); }
 }
-let zoom = 0;
+let zoom = 0, recoil = 0;
 function updateCamera() {
   let v = me.alive ? me : spectate;
   if (!me.alive && (!v || !v.alive)) v = spectate = actors.find(a => a.alive) || me;
@@ -496,6 +526,8 @@ function updateCamera() {
   const hit = rayWorld(head, back, len);
   camera.position.copy(head).addScaledVector(back, Math.max(0.3, hit.t - 0.25));
   camera.lookAt(camera.position.clone().add(d));
+  camera.rotateX(recoil); recoil *= 0.82;
+  for (const s of solids) if (s.yields === 'wood') s.mesh.userData.foliage.visible = Math.hypot((s.x0 + s.x1) / 2 - camera.position.x, (s.z0 + s.z1) / 2 - camera.position.z) > 3.8 * s.mesh.scale.x || camera.position.y > 9;
   sky.position.copy(camera.position); followSun(v.pos);
   stormMesh.material.opacity = inStorm(camera.position) ? 0.45 : 0.72;
 }
@@ -545,7 +577,7 @@ function start() {
   me.pos.set(20, 55, -45); me.yaw = -0.4; me.pitch = -0.35;
   actors = [me, ...NAMES.map((n, i) => makeActor(n, true, i))];
   for (let i = 0; i < 30; i++) { const x = rand(-MAP, MAP), z = rand(-MAP, MAP); if (![...near(x, z, 2)].length) spawnItem(GUNS[i % 3], x, 0, z); }
-  running = true;
+  running = true; setBuild(false);
   $('hud').classList.toggle('touch', isTouch);
   $('menu').style.display = 'none'; $('hud').style.display = 'block'; $('touch').style.display = isTouch ? 'block' : 'none';
   try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch (e) {}

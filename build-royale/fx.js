@@ -70,6 +70,14 @@ function flash(p) {
   bits.push({ m, t: 0.05, v: new THREE.Vector3(), g: 0 });
 }
 
+// ejected shell casings
+const brass = new THREE.MeshStandardMaterial({ color: lin(0xd8a83a), metalness: 0.8, roughness: 0.3 });
+function casing(p, side, red) {
+  if (bits.length > 160 || camera.position.distanceTo(p) > 40) return;
+  const m = new THREE.Mesh(G.cyl, red ? mat(0xc03020) : brass); m.position.copy(p); m.scale.set(0.012, 0.05, 0.012); m.rotation.set(rnd(0, 3), rnd(0, 3), 1.4); scene.add(m);
+  bits.push({ m, t: 0.7, v: side.clone().multiplyScalar(rnd(1.5, 2.6)).add(new THREE.Vector3(0, rnd(1.5, 2.8), 0)), g: 14 });
+}
+
 // lower the detail if the device can't keep up
 let slow = 0, quality = 2;
 function autoQuality(ms) {

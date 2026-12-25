@@ -45,6 +45,10 @@ button{font:800 18px system-ui;padding:12px 30px;border:0;border-radius:10px;bac
 .touch #map.big{left:50%;transform:translate(-50%,-50%);width:min(80vw,80vh);height:min(80vw,80vh)}
 .touch #info{right:auto;left:106px;top:8px;text-align:left}
 .touch #feed{left:auto;right:8px;top:8px;text-align:right;max-width:30vw}
+#touch .make,#touch.building .fight,#touch .tb.none{display:none}
+#touch.building .make{display:flex}
+#hud.building #slots,#hud.building #cross{opacity:.25}
+#bBuild{background:#2a5cc4bb}
 </style>
 </head>
 <body>
@@ -65,7 +69,7 @@ button{font:800 18px system-ui;padding:12px 30px;border:0;border-radius:10px;bac
   <p>23 AI rivals. Drop in, loot, harvest, build. Outlast the <b>Nutella &amp; peanut butter storm</b>. Last one standing wins.</p>
   <div class="pick" id="diff"><button data-d="0" class="on">Chill</button><button data-d="1">Normal</button><button data-d="2">Sweaty</button></div>
   <button id="play">DROP IN</button>
-  <p><b>Touch:</b> left thumb moves, drag right side to aim. Put the crosshair on a rival and you shoot automatically. Walk into chests to open them. AIM zooms in; push the stick fully up to sprint, then tap SLIDE.<br><b>Keyboard:</b> WASD, mouse, click, right-click aim, Shift sprint, C crouch/slide, Space, 1-5 weapons, Q wall, Z floor, X ramp, G material, E open, H heal, M map.</p>
+  <p><b>Touch:</b> left thumb moves, drag right side to aim. Put the crosshair on a rival and you shoot automatically. Walk into chests to open them. Tap BUILD for walls, ramps and floors, DONE to fight again. Push the stick fully up to sprint, then tap SLIDE.<br><b>Keyboard:</b> WASD, mouse, click, right-click aim, Shift sprint, C crouch/slide, Space, 1-5 weapons, Q wall, Z floor, X ramp, G material, E open, H heal, M map.</p>
   <p id="stats"></p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>

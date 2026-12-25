@@ -163,7 +163,7 @@ const TREES = [0, 1, 2, 3].map(v => {
 function treeModel() {
   const [t, l] = TREES[Math.random() * TREES.length | 0], g = new THREE.Group(), s = rnd(0.85, 1.25);
   const foliage = shadowed(new THREE.Mesh(l, leavesMat)); foliage.customDepthMaterial = leavesDepth;
-  g.add(shadowed(new THREE.Mesh(t, vcMat())), foliage);
+  g.add(shadowed(new THREE.Mesh(t, vcMat())), foliage); g.userData.foliage = foliage;
   g.scale.setScalar(s); g.rotation.y = rnd(0, 7);
   return g;
 }
@@ -171,55 +171,125 @@ const ROCKS = [0, 1, 2].map(() => merge([[jitter(G.blob, 0.3), 0x8f8f8a, at(0, 0
 const rockModel = () => shadowed(new THREE.Mesh(ROCKS[Math.random() * 3 | 0], vcMat()));
 
 // ---------- weapons ----------
-const GUNPARTS = {
-  pick: [[G.cyl, 0x8a5a30, at(0, 0.1, 0.2, 0.035, 0.035, 0.9, 0, 0, 0)], [G.box, 0x9aa4ad, at(0, 0.1, 0.62, 0.62, 0.08, 0.1)], [G.cone, 0xc8d0d8, at(-0.38, 0.1, 0.62, 0.06, 0.2, 0.06, 0, 0, Math.PI / 2)]],
-  rifle: [[G.box, 0x2c2f36, at(0, 0, 0.2, 0.11, 0.17, 0.6)], [G.box, 0x3a6ff0, at(0, 0.02, 0.22, 0.12, 0.09, 0.34)], [G.cyl, 0x17191d, at(0, 0.03, 0.66, 0.028, 0.4, 0.028, Math.PI / 2)], [G.box, 0x17191d, at(0, -0.17, 0.22, 0.07, 0.24, 0.12, 0.3)], [G.box, 0x444a52, at(0, -0.02, -0.18, 0.09, 0.15, 0.24)], [G.box, 0x17191d, at(0, 0.13, 0.15, 0.05, 0.07, 0.18)]],
-  shotgun: [[G.box, 0x6b3f22, at(0, -0.02, -0.12, 0.1, 0.15, 0.34)], [G.box, 0x2c2f36, at(0, 0.02, 0.18, 0.13, 0.15, 0.32)], [G.cyl, 0x22242a, at(0, 0.05, 0.6, 0.05, 0.55, 0.05, Math.PI / 2)], [G.box, 0x2fbf4a, at(0, -0.05, 0.55, 0.12, 0.09, 0.24)]],
-  smg: [[G.box, 0x2c2f36, at(0, 0, 0.14, 0.12, 0.18, 0.4)], [G.box, 0xb04af0, at(0, 0.03, 0.14, 0.13, 0.07, 0.3)], [G.cyl, 0x17191d, at(0, 0.02, 0.42, 0.03, 0.18, 0.03, Math.PI / 2)], [G.box, 0x17191d, at(0, -0.2, 0.2, 0.07, 0.3, 0.09)]],
-  sniper: [[G.box, 0x4a3420, at(0, -0.01, 0, 0.1, 0.15, 0.7)], [G.cyl, 0x17191d, at(0, 0.04, 0.72, 0.028, 0.8, 0.028, Math.PI / 2)], [G.cyl, 0x22242a, at(0, 0.17, 0.12, 0.055, 0.4, 0.055, Math.PI / 2)], [G.box, 0xffa020, at(0, 0.02, 0.3, 0.11, 0.1, 0.2)]],
+// a side outline in (forward, up) coordinates, given thickness and rounded edges
+function prof(points, thick, bevel) {
+  const s = new THREE.Shape(points.map(p => new THREE.Vector2(p[0], p[1]))), b = bevel === undefined ? 0.012 : bevel;
+  const g = new THREE.ExtrudeGeometry(s, { depth: Math.max(0.005, thick - b * 2), bevelEnabled: b > 0, bevelThickness: b, bevelSize: b * 0.7, bevelSegments: 2, steps: 1 });
+  g.translate(0, 0, -g.parameters.options.depth / 2); g.rotateY(-Math.PI / 2);
+  return g;
+}
+const I = new THREE.Matrix4();
+const barrel = (color, z, len, r, y) => [G.cyl, color, at(0, y, z + len / 2, r, len, r, Math.PI / 2)];
+const ring = (color, z, r, y, w) => [G.cyl, color, at(0, y, z, r, w || 0.025, r, Math.PI / 2)];
+const guard = (z, y) => [prof([[z, y], [z + 0.11, y], [z + 0.12, y - 0.025], [z + 0.1, y - 0.075], [z + 0.015, y - 0.075], [z, y - 0.06], [z + 0.012, y - 0.055], [z + 0.025, y - 0.062], [z + 0.09, y - 0.062], [z + 0.105, y - 0.02], [z, y - 0.012]], 0.03, 0.004), 0x1b1d21, I];
+const trigger = (z, y) => [prof([[z, y], [z + 0.018, y], [z + 0.012, y - 0.045], [z - 0.004, y - 0.052], [z + 0.002, y - 0.035]], 0.016, 0.003), 0x8a9098, I];
+const grip = (z, y, color) => [prof([[z - 0.035, y], [z + 0.045, y], [z + 0.02, y - 0.09], [z - 0.005, y - 0.17], [z - 0.085, y - 0.165], [z - 0.065, y - 0.08]], 0.065), color, I];
+const rail = (from, to, y) => { const r = []; for (let z = from; z < to; z += 0.045) r.push([G.box, 0x1b1d21, at(0, y, z, 0.05, 0.025, 0.026)]); return r; };
+const pins = list => list.flatMap(([z, y]) => [[G.cyl, 0xb8bec6, at(0.052, y, z, 0.012, 0.012, 0.012, 0, 0, Math.PI / 2)], [G.cyl, 0xb8bec6, at(-0.052, y, z, 0.012, 0.012, 0.012, 0, 0, Math.PI / 2)]]);
+const DARK = 0x2a2d33, STEEL = 0x596069, BLACK = 0x17181b, TAN = 0x8a7a58, WOOD = 0x7a4522;
+const GUNDEF = {
+  pick: {
+    metal: [[prof([[0.55, 0.2], [0.63, 0.22], [0.68, 0.14], [0.72, -0.05], [0.68, -0.14], [0.64, -0.04], [0.56, 0.02], [0.5, 0.05], [0.36, 0.0], [0.42, 0.1], [0.52, 0.17]], 0.07), 0xaab4bd, I], ring(STEEL, 0.6, 0.05, 0.08, 0.1)],
+    wood: [[G.cyl, WOOD, at(0, 0.08, 0.2, 0.032, 0.92, 0.032, Math.PI / 2)]],
+    poly: [-0.2, -0.14, -0.08, -0.02].map(z => ring(BLACK, z, 0.04, 0.08, 0.035)),
+  },
+  rifle: {
+    metal: [[prof([[-0.08, -0.02], [0.34, -0.02], [0.36, 0.02], [0.34, 0.09], [-0.06, 0.09], [-0.1, 0.05]], 0.095), DARK, I], barrel(STEEL, 0.66, 0.24, 0.022, 0.045), barrel(BLACK, 0.88, 0.09, 0.036, 0.045), ring(STEEL, 0.9, 0.04, 0.045), ring(STEEL, 0.945, 0.04, 0.045), ...rail(-0.05, 0.62, 0.107), [prof([[0.56, 0.11], [0.6, 0.11], [0.59, 0.19], [0.575, 0.19]], 0.02, 0.003), BLACK, I], [prof([[-0.04, 0.11], [0.02, 0.11], [0.015, 0.17], [-0.005, 0.17], [-0.01, 0.14], [-0.035, 0.17]], 0.05, 0.003), BLACK, I], ...pins([[0.02, 0.02], [0.2, 0.02], [0.3, 0.05]]), [G.box, BLACK, at(0.049, 0.055, 0.17, 0.004, 0.03, 0.09)], trigger(0.035, -0.02)],
+    poly: [[prof([[0.34, -0.025], [0.66, -0.005], [0.67, 0.08], [0.34, 0.09]], 0.11, 0.022), TAN, I], ...[0.4, 0.47, 0.54, 0.61].map(z => [G.box, BLACK, at(0, 0.035, z, 0.116, 0.022, 0.04)]), [prof([[0.14, -0.02], [0.25, -0.02], [0.3, -0.13], [0.34, -0.24], [0.24, -0.27], [0.2, -0.16]], 0.06), BLACK, I], grip(-0.01, -0.02, BLACK), guard(0.035, -0.02), [prof([[-0.1, 0.06], [-0.16, 0.065], [-0.38, 0.05], [-0.42, 0.03], [-0.42, -0.14], [-0.37, -0.15], [-0.22, -0.04], [-0.1, -0.01]], 0.075, 0.018), TAN, I], [G.box, BLACK, at(0, -0.05, -0.43, 0.08, 0.2, 0.03)], [G.box, 0x3a6ff0, at(0, 0.035, 0.09, 0.102, 0.018, 0.12)]],
+    muzzle: [0.045, 0.97], eject: [0.06, 0.17],
+  },
+  shotgun: {
+    metal: [[prof([[-0.1, -0.035], [0.24, -0.035], [0.26, 0.085], [-0.05, 0.085], [-0.11, 0.04]], 0.095), DARK, I], barrel(STEEL, 0.24, 0.7, 0.035, 0.055), barrel(DARK, 0.24, 0.6, 0.028, -0.012), ring(BLACK, 0.85, 0.042, 0.022, 0.05), ring(BLACK, 0.935, 0.041, 0.055), [G.ball, 0xd8b050, at(0, 0.105, 0.9, 0.012, 0.014, 0.012)], ...pins([[0.0, 0.0], [0.15, 0.0]]), [G.box, BLACK, at(0.049, 0.035, 0.1, 0.004, 0.045, 0.11)], trigger(0.0, -0.035)],
+    wood: [[prof([[0.36, -0.06], [0.62, -0.055], [0.64, 0.02], [0.36, 0.02]], 0.1, 0.028), WOOD, I], [prof([[-0.1, 0.05], [-0.18, 0.03], [-0.46, 0.0], [-0.48, -0.17], [-0.42, -0.18], [-0.22, -0.1], [-0.14, -0.11], [-0.1, -0.035]], 0.08, 0.024), WOOD, I]],
+    poly: [...[0.4, 0.45, 0.5, 0.55].map(z => [G.box, 0x5a3218, at(0, -0.02, z, 0.106, 0.06, 0.016)]), [G.box, BLACK, at(0, -0.085, -0.475, 0.085, 0.18, 0.03, 0.08)], guard(0.0, -0.035), [G.box, 0x2fbf4a, at(0, 0.02, 0.19, 0.102, 0.11, 0.022)]],
+    muzzle: [0.055, 0.95], eject: [0.035, 0.1],
+  },
+  smg: {
+    metal: [[prof([[-0.1, -0.01], [0.3, -0.01], [0.32, 0.03], [0.3, 0.095], [-0.08, 0.095], [-0.11, 0.06]], 0.1, 0.02), DARK, I], barrel(STEEL, 0.3, 0.13, 0.026, 0.045), barrel(BLACK, 0.42, 0.2, 0.045, 0.045), ...[0.45, 0.5, 0.55, 0.6].map(z => ring(STEEL, z, 0.047, 0.045, 0.008)), ...rail(-0.04, 0.27, 0.113), ...pins([[0.0, 0.03], [0.22, 0.03]]), [G.box, BLACK, at(0.052, 0.055, 0.12, 0.004, 0.028, 0.08)], trigger(0.035, -0.01), [G.cyl, STEEL, at(0, 0.03, -0.24, 0.012, 0.28, 0.012, Math.PI / 2)], [G.cyl, STEEL, at(0, -0.04, -0.22, 0.012, 0.28, 0.012, Math.PI / 2 - 0.25)]],
+    poly: [grip(-0.01, -0.01, BLACK), guard(0.035, -0.01), [prof([[0.17, -0.01], [0.25, -0.01], [0.27, -0.33], [0.19, -0.33]], 0.05), BLACK, I], [prof([[0.26, -0.01], [0.33, -0.01], [0.35, -0.13], [0.3, -0.14]], 0.05), BLACK, I], [G.box, BLACK, at(0, -0.02, -0.38, 0.07, 0.17, 0.035)], [G.box, 0xb04af0, at(0, 0.035, 0.07, 0.108, 0.02, 0.16)]],
+    muzzle: [0.045, 0.64], eject: [0.065, 0.12],
+  },
+  sniper: {
+    metal: [[prof([[-0.1, 0.0], [0.26, 0.0], [0.27, 0.07], [-0.08, 0.08]], 0.085), DARK, I], barrel(STEEL, 0.26, 0.85, 0.022, 0.04), barrel(DARK, 0.26, 0.28, 0.034, 0.04), barrel(BLACK, 1.1, 0.13, 0.038, 0.04), ...[1.13, 1.17, 1.21].map(z => ring(STEEL, z, 0.042, 0.04, 0.012)), barrel(BLACK, -0.02, 0.32, 0.042, 0.17), barrel(BLACK, 0.3, 0.11, 0.064, 0.17), barrel(BLACK, -0.12, 0.1, 0.055, 0.17), ring(0x7fc8ff, 0.412, 0.054, 0.17, 0.006), ring(0x7fc8ff, -0.122, 0.045, 0.17, 0.006), [G.cyl, STEEL, at(0, 0.23, 0.13, 0.022, 0.05, 0.022)], [G.cyl, STEEL, at(0.055, 0.17, 0.13, 0.022, 0.05, 0.022, 0, 0, Math.PI / 2)], ...[0.04, 0.24].map(z => [G.box, DARK, at(0, 0.11, z, 0.04, 0.07, 0.035)]), [G.cyl, STEEL, at(0.075, 0.03, 0.0, 0.012, 0.09, 0.012, 0, 0, Math.PI / 2 - 0.35)], [G.ball, BLACK, at(0.12, 0.012, 0.0, 0.028, 0.028, 0.028)], trigger(0.0, 0.0), ...[-0.05, 0.05].map(x => [G.cyl, STEEL, at(x, -0.01, 0.66, 0.009, 0.3, 0.009, Math.PI / 2, 0, 0)])],
+    wood: [[prof([[0.6, 0.02], [0.25, 0.015], [-0.08, 0.015], [-0.2, 0.05], [-0.46, 0.05], [-0.48, -0.15], [-0.42, -0.16], [-0.24, -0.08], [-0.1, -0.12], [-0.04, -0.06], [0.58, -0.035]], 0.085, 0.022), 0x55381f, I]],
+    poly: [[prof([[0.11, -0.035], [0.19, -0.035], [0.19, -0.12], [0.12, -0.13]], 0.05), BLACK, I], guard(0.0, -0.035), [G.box, BLACK, at(0, -0.05, -0.485, 0.09, 0.22, 0.03, 0.08)], [G.box, BLACK, at(0, 0.075, -0.3, 0.07, 0.04, 0.2)], [G.box, 0xffa020, at(0, -0.008, 0.34, 0.092, 0.03, 0.05)]],
+    muzzle: [0.04, 1.24], eject: [0.05, 0.12],
+  },
 };
+const FINISH = { metal: { rough: 0.32, metal: 0.8 }, poly: { rough: 0.62, metal: 0.1 }, wood: { rough: 0.5, metal: 0.05 } };
 const gunGeos = {};
-for (const k in GUNPARTS) gunGeos[k] = merge(GUNPARTS[k]);
-const gunModel = id => shadowed(new THREE.Mesh(gunGeos[id], mat(0xffffff, { vc: true, rough: 0.45, metal: 0.35 })));
+for (const id in GUNDEF) gunGeos[id] = Object.keys(FINISH).filter(f => GUNDEF[id][f]).map(f => [merge(GUNDEF[id][f]), f]);
+function gunModel(id) {
+  const g = new THREE.Group();
+  for (const [geo, finish] of gunGeos[id]) g.add(shadowed(new THREE.Mesh(geo, mat(0xffffff, Object.assign({ vc: true }, FINISH[finish])))));
+  return g;
+}
 
 // ---------- characters ----------
-const SKINS = [0xf1c7a0, 0xd9a074, 0xb57a50, 0x8a5a3a, 0xf6d5b5];
-const HAIR = [0x2a1a10, 0x6b3f1e, 0xd9a94a, 0x171717, 0xa03a20, 0xe8e2d8];
-const capsule = (color, x, y0, y1, r, z) => [[G.cyl, color, at(x, (y0 + y1) / 2, z || 0, r, y1 - y0, r)], [G.ball, color, at(x, y0, z || 0, r, r, r)], [G.ball, color, at(x, y1, z || 0, r, r, r)]];
+const SKINS = [0xe9b996, 0xd09a72, 0xac7450, 0x80533a, 0xf0ccae];
+const HAIR = [0x2a1a10, 0x5c361c, 0xc49646, 0x151313, 0x8f3a20, 0x9a948c];
+const shade = (c, k) => new THREE.Color(c).multiplyScalar(k).getHex();
+// a smooth solid of revolution through [radius, height] points, flattened front to back
+const turned = (color, pts, x, z, flat) => [new THREE.LatheGeometry(pts.map(p => new THREE.Vector2(p[0], p[1])), 20), color, at(x || 0, 0, z || 0, 1, 1, flat || 1)];
+const limb = (color, x, y0, y1, r0, r1, z) => [new THREE.CylinderGeometry(r1, r0, y1 - y0, 14, 1, true), color, at(x, (y0 + y1) / 2, z || 0)];
+const orb = (color, x, y, z, sx, sy, sz, rx, ry, rz) => [G.ball, color, at(x, y, z, sx, sy === undefined ? sx : sy, sz === undefined ? sx : sz, rx, ry, rz)];
+const slab = (color, x, y, z, w, h, d, rx, ry, rz) => [G.box, color, at(x, y, z, w, h, d, rx, ry, rz)];
+const weave = canvasTex(128, (g, s) => {
+  g.fillStyle = grey(236); g.fillRect(0, 0, s, s);
+  for (let i = 0; i < s; i += 4) { g.fillStyle = 'rgba(0,0,0,.10)'; g.fillRect(i, 0, 2, s); g.fillRect(0, i, s, 1); }
+  speckle(g, s, 900, 150, 255, 3);
+}, 3);
+const charMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: weave, roughness: 0.72, envMapIntensity: 0.7 });
 function characterModel(color, i) {
-  const skin = SKINS[i % SKINS.length], hair = HAIR[(i * 5 + 1) % HAIR.length], pants = [0x33415c, 0x3d4a33, 0x2b2b30, 0x5a4632][i % 4];
-  const dark = new THREE.Color(color).multiplyScalar(0.6).getHex(), mesh = parts => shadowed(new THREE.Mesh(merge(parts), vcMat()));
+  const skin = SKINS[i % SKINS.length], lip = shade(skin, 0.72), hair = HAIR[(i * 5 + 1) % HAIR.length], pants = [0x2f3d57, 0x46523a, 0x2c2c32, 0x6a543c][i % 4];
+  const shirt = color, dark = shade(color, 0.55), vest = [0x33382f, 0x3b3430, 0x2b313a][i % 3], boot = 0x35271b, woman = i % 2 === 1;
+  const mesh = parts => shadowed(new THREE.Mesh(merge(parts), charMat));
   const g = new THREE.Group(), legs = [], knees = [];
-  for (const x of [-0.16, 0.16]) {
+  for (const x of [-0.125, 0.125]) {
     const hip = new THREE.Group(), knee = new THREE.Group();
     hip.position.set(x, 0.95, 0); knee.position.y = -0.43;
-    hip.add(mesh(capsule(pants, 0, -0.4, 0, 0.125)));
-    knee.add(mesh([...capsule(pants, 0, -0.34, 0, 0.1), [G.box, 0x3b2a1c, at(0, -0.44, 0.06, 0.21, 0.17, 0.36)], [G.box, 0x151515, at(0, -0.51, 0.06, 0.23, 0.05, 0.39)], [G.box, 0x222428, at(0, -0.04, 0.09, 0.14, 0.14, 0.06)]]));
+    hip.add(mesh([orb(pants, 0, 0, 0, 0.12, 0.11, 0.12), limb(pants, 0, -0.43, 0, 0.082, 0.122), slab(shade(pants, 0.75), x > 0 ? 0.105 : -0.105, -0.2, 0, 0.035, 0.14, 0.11)]));
+    knee.add(mesh([orb(pants, 0, 0, 0, 0.082), limb(pants, 0, -0.27, 0, 0.066, 0.082, 0), orb(pants, 0, -0.08, -0.018, 0.078, 0.12, 0.074), orb(vest, 0, -0.01, 0.068, 0.062, 0.08, 0.04),
+      limb(boot, 0, -0.47, -0.26, 0.085, 0.078), orb(boot, 0, -0.47, 0.03, 0.09, 0.07, 0.12), orb(boot, 0, -0.485, 0.11, 0.082, 0.055, 0.09), orb(0x141414, 0, -0.51, 0.055, 0.092, 0.022, 0.16),
+      slab(0x141414, 0, -0.265, 0, 0.18, 0.02, 0.18), ...[-0.33, -0.375, -0.42].map(y => slab(0xc8b890, 0, y, 0.087 + (-0.33 - y) * 0.45, 0.08, 0.012, 0.012))]));
     hip.add(knee); g.add(hip); legs.push(hip); knees.push(knee);
   }
+  const w = woman ? 0.92 : 1;
   const body = [
-    [G.cyl, pants, at(0, 0.98, 0, 0.27, 0.16, 0.18)],
-    [G.cyl, 0x1c1c20, at(0, 1.07, 0, 0.285, 0.08, 0.195)], [G.box, 0xd8b040, at(0, 1.07, 0.19, 0.1, 0.07, 0.03)],
-    [G.cyl, color, at(0, 1.3, 0, 0.29, 0.42, 0.2)], [G.ball, color, at(0, 1.5, 0, 0.36, 0.2, 0.22)],
-    [G.box, dark, at(0, 1.35, 0.19, 0.34, 0.3, 0.06)], [G.box, 0x222428, at(-0.1, 1.3, 0.23, 0.11, 0.13, 0.04)], [G.box, 0x222428, at(0.1, 1.3, 0.23, 0.11, 0.13, 0.04)],
-    [G.box, dark, at(0, 1.34, -0.28, 0.42, 0.48, 0.22)], [G.cyl, 0x6d7a4a, at(0, 1.63, -0.28, 0.1, 0.5, 0.1, 0, 0, Math.PI / 2)],
-    [G.cyl, skin, at(0, 1.66, 0, 0.09, 0.14, 0.09)], [G.ball, skin, at(0, 1.86, 0, 0.19, 0.22, 0.2)],
-    [G.ball, skin, at(0, 1.83, 0.2, 0.035, 0.045, 0.04)],
-    [G.ball, 0xffffff, at(-0.07, 1.89, 0.175, 0.035, 0.025, 0.02)], [G.ball, 0xffffff, at(0.07, 1.89, 0.175, 0.035, 0.025, 0.02)],
-    [G.ball, 0x20242a, at(-0.07, 1.89, 0.195, 0.017, 0.017, 0.01)], [G.ball, 0x20242a, at(0.07, 1.89, 0.195, 0.017, 0.017, 0.01)],
-    [G.box, hair, at(-0.07, 1.935, 0.19, 0.08, 0.018, 0.02)], [G.box, hair, at(0.07, 1.935, 0.19, 0.08, 0.018, 0.02)],
-    [G.box, 0x8a3a30, at(0, 1.755, 0.175, 0.08, 0.018, 0.02)],
-    [G.ball, hair, at(0, 1.96, -0.035, 0.215, 0.17, 0.22)],
+    turned(pants, [[0.001, 0.86], [0.2, 0.9], [0.225 * (woman ? 1.06 : 1), 1.0], [0.2, 1.07]], 0, 0, 0.68),
+    turned(shirt, [[0.185 * w, 1.05], [0.18 * w, 1.14], [0.215 * w, 1.28], [0.255 * w, 1.42], [0.25 * w, 1.5], [0.19 * w, 1.57], [0.09, 1.62], [0.001, 1.63]], 0, 0, 0.66),
+    turned(0x1c1a18, [[0.19, 1.045], [0.196, 1.065], [0.19, 1.09]], 0, 0, 0.7), slab(0xc9a54a, 0, 1.068, 0.138, 0.07, 0.05, 0.02),
+    turned(vest, [[0.2 * w, 1.19], [0.235 * w, 1.29], [0.268 * w, 1.42], [0.255 * w, 1.49]], 0, 0, 0.7),
+    ...[-0.12, 0, 0.12].map(x => slab(shade(vest, 1.35), x * w, 1.25, 0.165, 0.09, 0.11, 0.05)),
+    ...[-0.14, 0.14].map(x => slab(vest, x * w, 1.53, 0.02, 0.065, 0.11, 0.3)),
+    slab(0x8a8f96, 0, 1.4, 0.19, 0.012, 0.16, 0.012), orb(0xd8b050, 0.1, 1.42, 0.185, 0.022, 0.022, 0.01),
+    orb(dark, 0, 1.36, -0.235, 0.19, 0.24, 0.12), slab(shade(dark, 0.8), 0, 1.27, -0.34, 0.22, 0.15, 0.07), slab(vest, 0, 1.45, -0.34, 0.2, 0.025, 0.03),
+    [G.cyl, 0x6b7748, at(0, 1.6, -0.24, 0.07, 0.4, 0.07, 0, 0, Math.PI / 2)], ...[-0.11, 0.11].map(x => slab(vest, x, 1.6, -0.24, 0.035, 0.155, 0.155)),
+    slab(0x2b2f27, 0.22 * w, 1.05, 0.03, 0.08, 0.13, 0.11), slab(0x2b2f27, -0.22 * w, 1.05, 0.03, 0.08, 0.13, 0.11),
+    // neck and head
+    limb(skin, 0, 1.58, 1.72, 0.07, 0.058), turned(shirt, [[0.092, 1.595], [0.078, 1.645]], 0, 0, 0.9),
+    orb(skin, 0, 1.815, 0, 0.122, 0.145, 0.132), orb(skin, 0, 1.755, 0.025, 0.096, 0.082, 0.105), orb(skin, 0, 1.71, 0.075, 0.045, 0.028, 0.04),
+    ...[-1, 1].flatMap(s => [orb(skin, s * 0.12, 1.81, -0.005, 0.02, 0.038, 0.028), orb(skin, s * 0.062, 1.785, 0.08, 0.042, 0.035, 0.04),
+      orb(0xf4f1ec, s * 0.044, 1.828, 0.117, 0.021, 0.0125, 0.012), orb([0x4a3018, 0x2e5878, 0x3f6238][i % 3], s * 0.044, 1.828, 0.128, 0.0095, 0.0105, 0.004), orb(0x0c0c0c, s * 0.044, 1.828, 0.1315, 0.0045, 0.005, 0.002),
+      slab(skin, s * 0.044, 1.843, 0.119, 0.048, 0.01, 0.022, 0.2), slab(hair, s * 0.047, 1.862, 0.124, 0.052, 0.011, 0.014, 0.15, 0, -s * 0.09), orb(lip, s * 0.012, 1.772, 0.136, 0.011, 0.01, 0.01)]),
+    [new THREE.CylinderGeometry(0.009, 0.022, 0.066, 10), skin, at(0, 1.8, 0.133, 1, 1, 1, -0.28)], orb(skin, 0, 1.775, 0.142, 0.017, 0.015, 0.015),
+    orb(lip, 0, 1.744, 0.12, 0.036, 0.008, 0.012), orb(shade(lip, 1.15), 0, 1.731, 0.117, 0.03, 0.009, 0.012),
+    // hair
+    orb(hair, 0, 1.875, -0.028, 0.137, 0.112, 0.14), orb(hair, 0, 1.82, -0.058, 0.124, 0.12, 0.1),
   ];
-  if (i % 3 === 0) body.push([G.ball, dark, at(0, 2.01, 0, 0.23, 0.14, 0.23)], [G.box, dark, at(0, 1.99, 0.22, 0.26, 0.04, 0.16)]);
-  if (i % 3 === 1) body.push(...capsule(hair, 0, 1.68, 1.9, 0.08, -0.22));
+  if (woman) body.push(orb(hair, 0, 1.87, -0.16, 0.06), limb(hair, 0, 1.6, 1.86, 0.02, 0.055, -0.185), orb(hair, 0.085, 1.9, 0.06, 0.06, 0.035, 0.075, 0, 0, -0.5));
+  else if (i % 4 === 0) body.push(orb(hair, 0, 1.73, 0.055, 0.085, 0.05, 0.08), orb(hair, 0, 1.757, 0.128, 0.04, 0.01, 0.012));
+  if (i % 3 === 0) body.push(turned(dark, [[0.14, 1.89], [0.132, 1.94], [0.09, 1.985], [0.001, 2.0]], 0, -0.012, 1.04), orb(dark, 0, 1.9, 0.13, 0.095, 0.012, 0.09, 0.12));
   g.add(mesh(body));
-  const arms = [-0.39, 0.39].map(x => {
-    const arm = new THREE.Group(); arm.position.set(x, 1.5, 0);
-    arm.add(mesh([[G.ball, color, at(0, 0, 0, 0.13, 0.13, 0.13)], ...capsule(color, 0, -0.3, 0, 0.09), ...capsule(skin, 0, -0.56, -0.32, 0.07), [G.ball, 0x26262c, at(0, -0.62, 0, 0.085, 0.095, 0.085)]]));
+  const arms = [-1, 1].map(s => {
+    const arm = new THREE.Group(); arm.position.set(s * 0.3 * w, 1.48, 0);
+    arm.add(mesh([orb(shirt, 0, 0, 0, 0.098, 0.105, 0.098), limb(shirt, 0, -0.29, 0, 0.062, 0.086), orb(dark, 0, -0.14, 0, 0.082, 0.03, 0.082), orb(shirt, 0, -0.29, 0, 0.064),
+      limb(skin, 0, -0.52, -0.29, 0.038, 0.058), turned(vest, [[0.05, -0.52], [0.06, -0.46], [0.052, -0.44]]),
+      orb(0x26262a, 0, -0.575, 0.005, 0.046, 0.066, 0.038), orb(0x26262a, -s * 0.035, -0.56, 0.028, 0.02, 0.04, 0.02, 0, 0, -s * 0.5),
+      ...[-0.026, 0, 0.026].map(x => orb(skin, x, -0.635, 0.012, 0.014, 0.034, 0.018, 0.3))]));
     g.add(arm); return arm;
   });
-  const hand = new THREE.Group(); hand.position.set(0.24, 1.22, 0.34); g.add(hand);
+  const hand = new THREE.Group(); hand.position.set(-0.24, 1.24, 0.34); g.add(hand);
   const glider = new THREE.Group();
   glider.add(mesh([-2, -1, 0, 1, 2].map(k => [G.box, k % 2 ? 0xffffff : color, at(k * 0.62, -k * k * 0.09, 0, 0.66, 0.07, 1.3, 0, 0, -k * 0.16)]).concat([[G.cyl, 0x333333, at(-0.5, -0.5, 0, 0.02, 1.1, 0.02, 0, 0, -0.5)], [G.cyl, 0x333333, at(0.5, -0.5, 0, 0.02, 1.1, 0.02, 0, 0, 0.5)]])));
   glider.position.y = 3.2; g.add(glider);
