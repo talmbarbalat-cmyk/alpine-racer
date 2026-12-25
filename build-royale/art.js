@@ -218,7 +218,13 @@ const GUNDEF = {
 };
 const FINISH = { metal: { rough: 0.32, metal: 0.8 }, poly: { rough: 0.62, metal: 0.1 }, wood: { rough: 0.5, metal: 0.05 } };
 const gunGeos = {};
-for (const id in GUNDEF) gunGeos[id] = Object.keys(FINISH).filter(f => GUNDEF[id][f]).map(f => [merge(GUNDEF[id][f]), f]);
+// each gun wears its own bold colour, and everything is beefed up sideways
+const SKIN_OF = { pick: [0xaab4bd, 0x35d0c8], rifle: [TAN, 0x2f7cf0], shotgun: [DARK, 0x34b84a], smg: [DARK, 0xa347ee], sniper: [0x55381f, 0xf08a1c] };
+const GUN_SCALE = 1.32, FAT = 1.5, TALL = 1.15;
+for (const id in GUNDEF) {
+  const [from, to] = SKIN_OF[id];
+  gunGeos[id] = Object.keys(FINISH).filter(f => GUNDEF[id][f]).map(f => [merge(GUNDEF[id][f].map(([g, c, m]) => [g, c === from ? to : c, m])).scale(FAT, TALL, 1), f]);
+}
 function gunModel(id) {
   const g = new THREE.Group();
   for (const [geo, finish] of gunGeos[id]) g.add(shadowed(new THREE.Mesh(geo, mat(0xffffff, Object.assign({ vc: true }, FINISH[finish])))));
@@ -240,6 +246,12 @@ const weave = canvasTex(128, (g, s) => {
   speckle(g, s, 900, 150, 255, 3);
 }, 3);
 const charMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: weave, roughness: 0.72, envMapIntensity: 0.7 });
+charMat.onBeforeCompile = shader => {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <tonemapping_fragment>', `
+    float rim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0);
+    gl_FragColor.rgb += (diffuseColor.rgb * 0.9 + vec3(0.12, 0.16, 0.24)) * rim;
+    #include <tonemapping_fragment>`);
+};
 function characterModel(color, i) {
   const skin = SKINS[i % SKINS.length], lip = shade(skin, 0.72), hair = HAIR[(i * 5 + 1) % HAIR.length], pants = [0x2f3d57, 0x46523a, 0x2c2c32, 0x6a543c][i % 4];
   const shirt = color, dark = shade(color, 0.55), vest = [0x33382f, 0x3b3430, 0x2b313a][i % 3], boot = 0x35271b, woman = i % 2 === 1;
@@ -250,24 +262,26 @@ function characterModel(color, i) {
     hip.position.set(x, 0.95, 0); knee.position.y = -0.43;
     hip.add(mesh([orb(pants, 0, 0, 0, 0.12, 0.11, 0.12), limb(pants, 0, -0.43, 0, 0.082, 0.122), slab(shade(pants, 0.75), x > 0 ? 0.105 : -0.105, -0.2, 0, 0.035, 0.14, 0.11)]));
     knee.add(mesh([orb(pants, 0, 0, 0, 0.082), limb(pants, 0, -0.27, 0, 0.066, 0.082, 0), orb(pants, 0, -0.08, -0.018, 0.078, 0.12, 0.074), orb(vest, 0, -0.01, 0.068, 0.062, 0.08, 0.04),
-      limb(boot, 0, -0.47, -0.26, 0.085, 0.078), orb(boot, 0, -0.47, 0.03, 0.09, 0.07, 0.12), orb(boot, 0, -0.485, 0.11, 0.082, 0.055, 0.09), orb(0x141414, 0, -0.51, 0.055, 0.092, 0.022, 0.16),
-      slab(0x141414, 0, -0.265, 0, 0.18, 0.02, 0.18), ...[-0.33, -0.375, -0.42].map(y => slab(0xc8b890, 0, y, 0.087 + (-0.33 - y) * 0.45, 0.08, 0.012, 0.012))]));
+      limb(boot, 0, -0.47, -0.24, 0.11, 0.098), orb(boot, 0, -0.45, 0.035, 0.115, 0.095, 0.15), orb(boot, 0, -0.47, 0.135, 0.105, 0.075, 0.11), orb(0x141414, 0, -0.51, 0.065, 0.118, 0.028, 0.2),
+      turned(dark, [[0.102, -0.265], [0.115, -0.235], [0.096, -0.215]]), ...[-0.33, -0.375, -0.42].map(y => slab(0xc8b890, 0, y, 0.087 + (-0.33 - y) * 0.45, 0.08, 0.012, 0.012))]));
     hip.add(knee); g.add(hip); legs.push(hip); knees.push(knee);
   }
   const w = woman ? 0.92 : 1;
   const body = [
     turned(pants, [[0.001, 0.86], [0.2, 0.9], [0.225 * (woman ? 1.06 : 1), 1.0], [0.2, 1.07]], 0, 0, 0.68),
-    turned(shirt, [[0.185 * w, 1.05], [0.18 * w, 1.14], [0.215 * w, 1.28], [0.255 * w, 1.42], [0.25 * w, 1.5], [0.19 * w, 1.57], [0.09, 1.62], [0.001, 1.63]], 0, 0, 0.66),
+    turned(shirt, [[0.18 * w, 1.05], [0.168 * w, 1.14], [0.23 * w, 1.28], [0.295 * w, 1.42], [0.29 * w, 1.5], [0.21 * w, 1.57], [0.09, 1.62], [0.001, 1.63]], 0, 0, 0.66),
     turned(0x1c1a18, [[0.19, 1.045], [0.196, 1.065], [0.19, 1.09]], 0, 0, 0.7), slab(0xc9a54a, 0, 1.068, 0.138, 0.07, 0.05, 0.02),
-    turned(vest, [[0.2 * w, 1.19], [0.235 * w, 1.29], [0.268 * w, 1.42], [0.255 * w, 1.49]], 0, 0, 0.7),
+    turned(vest, [[0.2 * w, 1.19], [0.248 * w, 1.29], [0.308 * w, 1.42], [0.295 * w, 1.49]], 0, 0, 0.7),
     ...[-0.12, 0, 0.12].map(x => slab(shade(vest, 1.35), x * w, 1.25, 0.165, 0.09, 0.11, 0.05)),
     ...[-0.14, 0.14].map(x => slab(vest, x * w, 1.53, 0.02, 0.065, 0.11, 0.3)),
     slab(0x8a8f96, 0, 1.4, 0.19, 0.012, 0.16, 0.012), orb(0xd8b050, 0.1, 1.42, 0.185, 0.022, 0.022, 0.01),
     orb(dark, 0, 1.36, -0.235, 0.19, 0.24, 0.12), slab(shade(dark, 0.8), 0, 1.27, -0.34, 0.22, 0.15, 0.07), slab(vest, 0, 1.45, -0.34, 0.2, 0.025, 0.03),
     [G.cyl, 0x6b7748, at(0, 1.6, -0.24, 0.07, 0.4, 0.07, 0, 0, Math.PI / 2)], ...[-0.11, 0.11].map(x => slab(vest, x, 1.6, -0.24, 0.035, 0.155, 0.155)),
     slab(0x2b2f27, 0.22 * w, 1.05, 0.03, 0.08, 0.13, 0.11), slab(0x2b2f27, -0.22 * w, 1.05, 0.03, 0.08, 0.13, 0.11),
-    // neck and head
+    // neck
     limb(skin, 0, 1.58, 1.72, 0.07, 0.058), turned(shirt, [[0.092, 1.595], [0.078, 1.645]], 0, 0, 0.9),
+  ];
+  const head = [
     orb(skin, 0, 1.815, 0, 0.122, 0.145, 0.132), orb(skin, 0, 1.755, 0.025, 0.096, 0.082, 0.105), orb(skin, 0, 1.71, 0.075, 0.045, 0.028, 0.04),
     ...[-1, 1].flatMap(s => [orb(skin, s * 0.12, 1.81, -0.005, 0.02, 0.038, 0.028), orb(skin, s * 0.062, 1.785, 0.08, 0.042, 0.035, 0.04),
       orb(0xf4f1ec, s * 0.044, 1.828, 0.117, 0.021, 0.0125, 0.012), orb([0x4a3018, 0x2e5878, 0x3f6238][i % 3], s * 0.044, 1.828, 0.128, 0.0095, 0.0105, 0.004), orb(0x0c0c0c, s * 0.044, 1.828, 0.1315, 0.0045, 0.005, 0.002),
@@ -277,16 +291,25 @@ function characterModel(color, i) {
     // hair
     orb(hair, 0, 1.875, -0.028, 0.137, 0.112, 0.14), orb(hair, 0, 1.82, -0.058, 0.124, 0.12, 0.1),
   ];
-  if (woman) body.push(orb(hair, 0, 1.87, -0.16, 0.06), limb(hair, 0, 1.6, 1.86, 0.02, 0.055, -0.185), orb(hair, 0.085, 1.9, 0.06, 0.06, 0.035, 0.075, 0, 0, -0.5));
-  else if (i % 4 === 0) body.push(orb(hair, 0, 1.73, 0.055, 0.085, 0.05, 0.08), orb(hair, 0, 1.757, 0.128, 0.04, 0.01, 0.012));
-  if (i % 3 === 0) body.push(turned(dark, [[0.14, 1.89], [0.132, 1.94], [0.09, 1.985], [0.001, 2.0]], 0, -0.012, 1.04), orb(dark, 0, 1.9, 0.13, 0.095, 0.012, 0.09, 0.12));
+  if (woman) head.push(orb(hair, 0, 1.87, -0.16, 0.06), limb(hair, 0, 1.6, 1.86, 0.02, 0.055, -0.185), orb(hair, 0.085, 1.9, 0.06, 0.06, 0.035, 0.075, 0, 0, -0.5));
+  const gear = i % 6, bright = 0xffd23c;
+  if (gear === 0) head.push(orb(hair, 0, 1.73, 0.055, 0.085, 0.05, 0.08), turned(dark, [[0.14, 1.89], [0.132, 1.94], [0.09, 1.985], [0.001, 2.0]], 0, -0.012, 1.04), orb(dark, 0, 1.9, 0.13, 0.095, 0.012, 0.09, 0.12));
+  if (gear === 1) head.push(...[-1, 1].flatMap(k => [orb(shirt, k * 0.145, 1.81, -0.01, 0.042, 0.072, 0.062), orb(0x18181c, k * 0.13, 1.81, -0.01, 0.03, 0.08, 0.07), slab(0x18181c, k * 0.135, 1.9, -0.01, 0.022, 0.13, 0.045, 0, 0, k * 0.35)]), slab(0x18181c, 0, 1.985, -0.01, 0.21, 0.025, 0.05));
+  if (gear === 2) head.push(turned(0x222228, [[0.142, 1.875], [0.146, 1.905]], 0, -0.012, 1.02), ...[-0.055, 0.055].flatMap(x => [orb(0x222228, x, 1.905, 0.118, 0.048, 0.038, 0.028), orb(bright, x, 1.905, 0.138, 0.034, 0.026, 0.014)]));
+  if (gear === 3) head.push(turned(dark, [[0.075, 1.69], [0.118, 1.73], [0.134, 1.79], [0.128, 1.805]], 0, 0.012, 1.06), ...[0, 1, 2, 3, 4].map(k => orb(hair, (k - 2) * 0.045, 1.975 - Math.abs(k - 2) * 0.015, 0.02, 0.035, 0.085, 0.05, -0.35, 0, -(k - 2) * 0.3)));
+  if (gear === 4) head.push(turned(shirt, [[0.15, 1.875], [0.146, 1.94], [0.11, 1.995], [0.001, 2.02]], 0, -0.02, 1.08), slab(0xffffff, 0, 2.005, -0.02, 0.045, 0.035, 0.27), ...[-1, 1].map(k => orb(dark, k * 0.135, 1.85, -0.02, 0.03, 0.06, 0.06)));
+  if (gear === 5) head.push(...[[0, 1.99, 0.03], [0.07, 1.96, 0.05], [-0.07, 1.96, 0.05], [0.03, 1.985, -0.06], [-0.05, 1.975, -0.05]].map(([x, y, z]) => orb(hair, x, y, z, 0.045, 0.085, 0.05, z * 4, 0, -x * 6)), turned(bright, [[0.139, 1.882], [0.143, 1.9]], 0, -0.012, 1.02));
+  // shoulder armour and a chest badge
+  if (i % 4 < 2) for (const k of [-1, 1]) body.push(orb(dark, k * 0.34 * w, 1.555, 0, 0.125, 0.07, 0.13, 0, 0, -k * 0.35), slab(bright, k * 0.36 * w, 1.6, 0, 0.09, 0.02, 0.1, 0, 0, -k * 0.35));
+  body.push(slab(bright, -0.11 * w, 1.42, 0.2, 0.075, 0.075, 0.025, 0, 0, 0.78));
   g.add(mesh(body));
+  const skull = mesh(head); skull.geometry.translate(0, -1.66, 0); skull.position.y = 1.66; skull.scale.setScalar(1.16); g.add(skull);
   const arms = [-1, 1].map(s => {
-    const arm = new THREE.Group(); arm.position.set(s * 0.3 * w, 1.48, 0);
-    arm.add(mesh([orb(shirt, 0, 0, 0, 0.098, 0.105, 0.098), limb(shirt, 0, -0.29, 0, 0.062, 0.086), orb(dark, 0, -0.14, 0, 0.082, 0.03, 0.082), orb(shirt, 0, -0.29, 0, 0.064),
-      limb(skin, 0, -0.52, -0.29, 0.038, 0.058), turned(vest, [[0.05, -0.52], [0.06, -0.46], [0.052, -0.44]]),
-      orb(0x26262a, 0, -0.575, 0.005, 0.046, 0.066, 0.038), orb(0x26262a, -s * 0.035, -0.56, 0.028, 0.02, 0.04, 0.02, 0, 0, -s * 0.5),
-      ...[-0.026, 0, 0.026].map(x => orb(skin, x, -0.635, 0.012, 0.014, 0.034, 0.018, 0.3))]));
+    const arm = new THREE.Group(); arm.position.set(s * 0.35 * w, 1.49, 0);
+    arm.add(mesh([orb(shirt, 0, 0, 0, 0.122, 0.13, 0.122), limb(shirt, 0, -0.29, 0, 0.074, 0.108), orb(dark, 0, -0.14, 0, 0.082, 0.03, 0.082), orb(shirt, 0, -0.29, 0, 0.064),
+      limb(skin, 0, -0.52, -0.29, 0.05, 0.072), turned(vest, [[0.066, -0.53], [0.082, -0.46], [0.07, -0.42]]),
+      orb(0x26262a, 0, -0.585, 0.005, 0.066, 0.088, 0.056), orb(0x26262a, -s * 0.052, -0.565, 0.035, 0.029, 0.055, 0.029, 0, 0, -s * 0.5),
+      ...[-0.036, 0, 0.036].map(x => orb(skin, x, -0.67, 0.016, 0.02, 0.045, 0.025, 0.3))]));
     g.add(arm); return arm;
   });
   const hand = new THREE.Group(); hand.position.set(-0.24, 1.24, 0.34); g.add(hand);

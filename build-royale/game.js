@@ -43,7 +43,7 @@ function makeActor(name, bot, i) {
     hp: 100, shield: bot ? 0 : 50, alive: true, kills: 0, inv: bot ? ['pick'] : ['pick', 'rifle'], sel: bot ? 0 : 1, ammo: bot ? {} : { rifle: 30 }, wood: bot ? 60 : 150, stone: bot ? 0 : 50, mat: 'wood',
     potions: 0, crouch: false, sprint: false, ads: false, slide: 0, slideCool: 0, sx: 0, sz: 0, cool: 0, reload: 0, heal: 0, walk: 0,
     ai: { think: rand(0, 0.3), goal: null, target: null, seen: 0, strafe: 1, buildCool: 0, stuck: 0 },
-    ...characterModel(bot ? new THREE.Color().setHSL(i / 23, 0.6, 0.45).getHex() : 0xe8a820, i),
+    ...characterModel(bot ? new THREE.Color().setHSL(i / 23, 0.85, 0.5).getHex() : 0xffb414, i),
   };
   return a;
 }
@@ -79,7 +79,7 @@ function say(t, d) { $('msg').textContent = t; msgT = d || 1.5; }
 function spawnItem(kind, x, y, z, n) {
   const m = new THREE.Group(), col = kind === 'potion' ? 0x35d0ff : WEAPONS[kind].col;
   if (kind === 'potion') { const b = shadowed(new THREE.Mesh(G.ball, mat(0x35d0ff, { rough: 0.1, metal: 0.3 }))); b.scale.setScalar(0.3); m.add(b); box(0.16, 0.22, 0.16, 0xd8d8d8, m).position.y = 0.34; }
-  else { const gun = gunModel(kind); gun.scale.setScalar(1.4); gun.position.z = -0.3; m.add(gun); }
+  else { const gun = gunModel(kind); gun.scale.setScalar(1.5); gun.position.z = -0.3; m.add(gun); }
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.68, 20), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = -0.55; m.add(ring);
   m.position.set(x, y + 0.7, z); worldGroup.add(m);
@@ -120,7 +120,7 @@ function fire(a, origin, dir) {
   // where the muzzle and ejection port are in the world
   let muzzle = null;
   if (w.mag) {
-    const def = GUNDEF[id], out = z => { a.g.updateMatrixWorld(true); return a.hand.localToWorld(new THREE.Vector3(0, def.muzzle[0] * 1.15, z * 1.15)); };
+    const def = GUNDEF[id], out = z => { a.g.updateMatrixWorld(true); return a.hand.localToWorld(new THREE.Vector3(0, def.muzzle[0] * TALL * GUN_SCALE, z * GUN_SCALE)); };
     muzzle = out(def.muzzle[1]); flash(muzzle);
     casing(out(def.eject[1]), new THREE.Vector3(-Math.cos(a.yaw), 0, Math.sin(a.yaw)), id === 'shotgun');
     if (a === me) recoil += { rifle: 0.01, smg: 0.006, shotgun: 0.045, sniper: 0.07 }[id] * (a.ads ? 0.6 : 1);
@@ -459,7 +459,7 @@ function animate(a, dt) {
     a.arms[0].rotation.set(-0.75 - up * 1.2 - a.pitch * 0.6 + run * 0.3 + kick * 2, 0, 0.12);
     a.arms[1].rotation.set(-1.3 - up * 0.7 - a.pitch * 0.6 + run * 0.5 + re * (0.6 + rack * 0.25), 0, -0.82 + re * 0.2);
     a.hand.position.set(-0.24 + up * 0.14 + run * 0.08, 1.2 + up * 0.52 + Math.abs(sw) * 0.04 - re * 0.06, 0.32 - kick * 0.9);
-    a.hand.rotation.set(-a.pitch + run * 0.35 - kick * 1.6 - re * 0.5, run * 0.5, -re * 0.7); a.hand.scale.setScalar(1.15);
+    a.hand.rotation.set(-a.pitch + run * 0.35 - kick * 1.6 - re * 0.5, run * 0.5, -re * 0.7); a.hand.scale.setScalar(GUN_SCALE);
   }
   a.hand.visible = !a.drop; a.glider.visible = a.drop;
 }
