@@ -148,7 +148,9 @@ function fire(a, origin, dir) {
     // the player's ray starts at the camera, so measure range from the character
     const back = Math.max(0, eye(a).sub(origin).dot(d));
     const o = origin.clone().addScaledVector(d, back);
-    const world = rayWorld(o, d, w.range);
+    let world = rayWorld(o, d, w.range);
+    // the camera sits over your shoulder, so an axe also hits whatever is straight in front of you
+    if (!w.mag && !world.s) world = rayWorld(eye(a), dirOf(a.yaw, Math.min(0, a.pitch)), 2.4);
     let best = world.t, victim = null, head = false;
     for (const b of actors) {
       if (b === a || !b.alive || b.riding || (!a.bot && !b.bot && !versus())) continue; // no friendly fire on a team
@@ -631,6 +633,8 @@ function endScreen(won, place) {
 }
 function start(go) {
   go = go || { id: 'solo', seed: Math.random() * 1e9 | 0, diff: difficulty, who: [] };
+  // free the last island's shapes from the graphics card (ones still shared are simply re-sent)
+  scene.traverse(o => o.geometry && o.geometry.dispose());
   for (const a of actors) scene.remove(a.g);
   for (const m of lobbyModels) scene.remove(m.g);
   lobbyModels = []; lobbyKey = '';
